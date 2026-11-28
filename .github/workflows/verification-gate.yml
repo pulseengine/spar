@@ -16,7 +16,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  # Only a superseded PR run is cancelled; a merge_group run that a later
+  # queue entry shares this group with must finish (temper ci.concurrency).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
