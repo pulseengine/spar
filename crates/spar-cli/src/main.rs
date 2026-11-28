@@ -21,9 +21,15 @@ use std::{env, fs, process};
 
 use serde::Serialize;
 
+/// `schema_version` of the `instance` and `analyze` JSON outputs. The
+/// contract is docs/contracts/spar-instance-json-v1.md: removing or renaming
+/// a key, or changing a value's type, raises it; adding a key does not (#673).
+const JSON_SCHEMA_VERSION: u32 = 1;
+
 /// Top-level JSON output for `spar analyze --format json`.
 #[derive(Serialize)]
 struct AnalyzeJsonOutput {
+    schema_version: u32,
     root: String,
     packages: Vec<spar_hir::Package>,
     instance: Option<spar_hir::InstanceNode>,
@@ -41,8 +47,19 @@ struct AnalyzeJsonOutput {
 /// byte-identical to before this struct existed.
 #[derive(Serialize)]
 struct InstanceAnalyzeJsonOutput {
+    schema_version: u32,
     instance: spar_hir::InstanceNode,
     diagnostics: Vec<spar_analysis::AnalysisDiagnostic>,
+}
+
+/// JSON output for `spar instance --format json` without `--analyze`: the
+/// root instance node with `schema_version` beside its own keys. Child nodes
+/// do not repeat it.
+#[derive(Serialize)]
+struct InstanceJsonOutput {
+    schema_version: u32,
+    #[serde(flatten)]
+    instance: spar_hir::InstanceNode,
 }
 
 /// Report an unresolvable `--root` and exit non-zero, listing what IS available.
@@ -869,16 +886,19 @@ fn cmd_instance(args: &[String]) {
                 // Instance tree PLUS analysis diagnostics, so the structured
                 // arm actually carries the `--analyze` result.
                 let output = InstanceAnalyzeJsonOutput {
+                    schema_version: JSON_SCHEMA_VERSION,
                     instance: instance.to_serializable(),
                     diagnostics: diagnostics.clone(),
                 };
                 println!("{}", serde_json::to_string_pretty(&output).unwrap());
             } else {
-                // Bare instance tree, byte-identical to the pre-#472 output.
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&instance.to_serializable()).unwrap()
-                );
+                // The instance tree, as before #472, plus `schema_version` at
+                // the top level (#673).
+                let output = InstanceJsonOutput {
+                    schema_version: JSON_SCHEMA_VERSION,
+                    instance: instance.to_serializable(),
+                };
+                println!("{}", serde_json::to_string_pretty(&output).unwrap());
             }
         }
         None | Some("text") => {
@@ -1082,6 +1102,7 @@ fn cmd_analyze(args: &[String]) {
             };
             let instance_tree = Some(instance.to_serializable());
             let output = AnalyzeJsonOutput {
+                schema_version: JSON_SCHEMA_VERSION,
                 root: root.clone(),
                 packages: hir_db.packages(),
                 instance: instance_tree,

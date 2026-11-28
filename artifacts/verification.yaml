@@ -5522,3 +5522,25 @@ artifacts:
         target: REQ-ANALYZE-DIAGNOSTIC-DATA-001
       - type: verifies
         target: REQ-ANALYZE-DIAGNOSTIC-DATA-001
+
+  - id: TEST-JSON-SCHEMA-VERSION-001
+    type: feature
+    title: The instance and analyze JSON key sets match the v1 contract both ways on the zwinger reference mesh
+    status: implemented
+    description: |-
+      crates/spar-cli/tests/instance_json_contract.rs, 4 cases:
+      - `instance --format json` is the root node plus schema_version 1, and every node, feature and connection in the tree has each always-present key and no key outside the contract;
+      - `instance --format json --analyze` has exactly schema_version, instance and diagnostics;
+      - `analyze --format json` has exactly schema_version, root, packages, instance and diagnostics, with the same per-object checks;
+      - the reference mesh output contains properties, typed_properties and data, so the optional keys are exercised.
+    release: v0.50.0
+    tags: [json, contract]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar --test instance_json_contract
+    links:
+      - type: satisfies
+        target: REQ-JSON-SCHEMA-VERSION-001
+      - type: verifies
+        target: REQ-JSON-SCHEMA-VERSION-001
