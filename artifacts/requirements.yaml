@@ -8507,3 +8507,25 @@ artifacts:
       model: claude-opus-5-5
       timestamp: 2026-11-28T12:00:00Z
     release: v0.50.0
+
+  - id: REQ-JSON-SCHEMA-VERSION-001
+    type: requirement
+    title: "spar instance and analyze JSON shall carry schema_version and follow a versioned contract"
+    status: implemented
+    description: >
+      Other tools read `spar instance --format json` and `spar analyze
+      --format json`, but neither carried a version, so a shape change (the
+      typed property values of v0.49.0, #563) reached consumers silently
+      (#673). All three outputs (instance, instance --analyze, analyze) now
+      start with `schema_version: 1`, once at the top level.
+      docs/contracts/spar-instance-json-v1.md lists the keys of instance
+      nodes, features, connections and analysis diagnostics, which are always
+      present and which optional. Removing or renaming a key or changing a
+      value's type raises the version. Adding a key does not. Not covered:
+      `packages` in analyze output, which follows spar's internals.
+    tags: [json, contract, instance, analyze]
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-11-28T18:00:00Z
+    release: v0.50.0
