@@ -1,11 +1,12 @@
 # Toolchain pin for ci.yml's "Kiln component smoke (advisory)" job only:
-# meld 0.70.0 and kiln 0.9.0 (pulseengine 2026.11.45) and wasm-tools 1.263.0
-# (pulseengine-wasm 2026.11.6), composed by covalent 2026.11.28,
-# sha256:da7f6b48f875349c020e46ba52958f022db4c03b90b70bf91c718ccbbebbbbce.
+# meld 0.73.0 and kiln 0.9.1 (pulseengine 2026.11.50) and wasm-tools 1.263.0
+# (pulseengine-wasm 2026.11.8), composed by covalent 2026.11.33,
+# sha256:b992dfa06750914119dc50519be3f41bb74beb214043315258c5323f61ee51de.
+# kiln 0.9.1, not 0.9.0: 0.9.0 can hang at startup on Linux.
 # It lives here, not at the repository root, so it pins nothing else in spar.
 manifest-version = 1
 
 [toolchain]
 realm   = "covalent"
 channel = "rolling"
-layer   = "2026.11.28"
+layer   = "2026.11.33"

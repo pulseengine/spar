@@ -405,10 +405,10 @@ jobs:
   # The same spar-wasm component the oracle above runs under wasmtime, taken
   # through our own chain: `meld fuse --reproducible` to a core module, then
   # the kiln interpreter. Tools come from the varve pin in ci/kiln-advisory/
-  # (covalent 2026.11.28: meld 0.70.0, kiln 0.9.0, wasm-tools 1.263.0).
+  # (covalent 2026.11.33: meld 0.73.0, kiln 0.9.1, wasm-tools 1.263.0).
   # What it checks: two fusions are byte-identical, the fused module
   # validates, and kiln runs four exports to completion without a trap.
-  # What it cannot check yet: kiln 0.9 takes only scalar --arg values and
+  # What it cannot check yet: kiln 0.9.1 takes only scalar --arg values and
   # prints the core return (a result-area pointer), so analyze's diagnostics
   # cannot be compared with wasmtime's (pulseengine/kiln#753). Advisory until
   # that lands; the owner decides whether it becomes required.
