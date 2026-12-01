@@ -275,7 +275,7 @@ jobs:
         # step captured `rivet validate`'s exit code and never used it, reading
         # the verdict by grepping stdout for "Result: PASS". We want the gate;
         # the bug was the input below.
-        uses: pulseengine/rivet/.github/actions/compliance@687f8f5bbb7acf638441b146eca1f7cde3ca7359
+        uses: pulseengine/rivet/.github/actions/compliance@d007d73fa1f69a9703914273dd2ba5a3362f8c35
         with:
           theme: dark
           # v0.40.0, NOT v0.1.0 (#464). Measured on this tree, running what
