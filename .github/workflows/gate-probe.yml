@@ -17,6 +17,12 @@ name: gate-probe
 on:
   pull_request:
   merge_group:
+# A new push to a PR supersedes its running check; a merge_group, push or
+# dispatch run is never cancelled (temper ci.concurrency).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:

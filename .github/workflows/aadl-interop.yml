@@ -22,6 +22,12 @@ on:
       - ".github/workflows/aadl-interop.yml"
   workflow_dispatch:
 
+# A new push to a PR supersedes its running check; a merge_group, push or
+# dispatch run is never cancelled (temper ci.concurrency).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   osate-corpus:
     name: Parse OSATE corpus (Tier-A)
