@@ -437,7 +437,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$VARVE_ROOT" in "$RUNNER_TEMP"/*) ;; *) echo "::error::VARVE_ROOT is not per-job: $VARVE_ROOT"; exit 1 ;; esac
-          curl -fsSL https://github.com/pulseengine/varve/releases/download/v0.47.0/install.sh | sh
+          curl -fsSL https://github.com/pulseengine/varve/releases/download/v0.47.0/install.sh | sh -s -- --version v0.47.0
           "$VARVE_INSTALL_DIR/varve" --version | grep -q "0.47.0"
       - name: varve install + verify the pinned layer
         working-directory: ci/kiln-advisory
