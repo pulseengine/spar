@@ -152,11 +152,11 @@
         # Registry crates carry their checksum in Cargo.lock; git dependencies
         # do not, so Nix cannot vendor them without an explicit hash and fails
         # evaluation with "No hash was found while vendoring the git
-        # dependency etch-0.2.0" (#365). The workspace has exactly one such
-        # dependency — `etch`, from pulseengine/rivet at the rev pinned in the
-        # root Cargo.toml. It is vendored even though gen-fixtures does not
-        # use it: importCargoLock vendors the whole lock file, not just the
-        # subtree that `cargoBuildFlags` selects.
+        # dependency etch-0.2.0" (#365). The workspace has three: `etch` from
+        # pulseengine/rivet at the rev pinned in the root Cargo.toml, and
+        # `rivet-yaml` and its `rowan` fork. They are vendored even though
+        # gen-fixtures does not use them: importCargoLock vendors the whole
+        # lock file, not just the subtree that `cargoBuildFlags` selects.
         #
         # The value is the NAR hash of nixpkgs' `fetchgit` with its default
         # arguments (fetchSubmodules = true, leaveDotGit = false), keyed by
@@ -178,6 +178,12 @@
         # short-circuits. Verified stable across 24.05 → 25.05 this way.
         outputHashes = {
           "etch-0.2.0" = "sha256-x37urQw97R/ARqvlVpXpp3tJqbvztbOiUyAGNZItlA0=";
+          # rivet-yaml from pulseengine/rivet tag v0.43.3 (3422f42), added
+          # for `spar emit --format zwinger-profile` (#677).
+          "rivet-yaml-0.43.3" = "sha256-b7jY9Ig3bAIM+8yviZ7ud/mu1s4TEEYoGxCffSu36XU=";
+          # rowan from pulseengine/rowan fix/miri-soundness-v3 (9e7abd1),
+          # rivet-yaml's fork (#676, rivet#1099).
+          "rowan-0.16.2" = "sha256-JSw+dwnDXBqHiNUeA1Q2iLwb63f9rqC8Qc8q/Vi77u0=";
         };
       };
 
