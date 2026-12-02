@@ -76,3 +76,62 @@ run = "cargo run -q --locked -p spar-check-kani-ledger"
 plant = "ci-controls/kani-ledger-unlisted"
 expect = "fail"
 stderr_or_stdout_matches = 'UNLISTED source crates/spar-solver/tests/zz_plant_kani\.rs kani-assume zz_plant_harness'
+
+[[control]]
+id = "lock-out-of-date"
+check = "Security Audit (RustSec)"
+# The run is the "Every Cargo workspace has a current, committed Cargo.lock"
+# step verbatim. The plant replaces codegen-kiln-oracle/Cargo.lock with one
+# that records none of its dependencies, so it no longer satisfies the manifest
+# and --locked refuses. (A planted Cargo.toml would carry [workspace] and be
+# picked up by tools/check_fmt_workspaces.py as a fifth workspace.)
+run = '''
+set -eu
+n=0
+for m in $(find . -name Cargo.toml -not -path '*/target/*' -not -path './.git/*' -not -path './ci-controls/*' | sort); do
+  grep -q '^\[workspace\]' "$m" || continue
+  n=$((n + 1))
+  d=$(dirname "$m")
+  if [ ! -f "$d/Cargo.lock" ]; then
+    echo "::error file=$m::workspace root with no committed Cargo.lock"
+    exit 1
+  fi
+  echo "== $d/Cargo.lock"
+  if ! cargo metadata --locked --format-version 1 --manifest-path "$m" > /dev/null; then
+    echo "::error file=$d/Cargo.lock::out of date with $m (a version bump of the spar crates does this too). Refresh it: cargo metadata --format-version 1 --manifest-path $m > /dev/null, then commit $d/Cargo.lock"
+    exit 1
+  fi
+done
+if [ "$n" -lt 4 ]; then
+  echo "::error::found $n Cargo workspace roots, expected at least 4"
+  exit 1
+fi
+'''
+plant = "ci-controls/lock-out-of-date"
+expect = "fail"
+stderr_or_stdout_matches = 'cannot update the lock file \S*codegen-kiln-oracle/Cargo\.lock because --locked was passed'
+
+[[control]]
+id = "audit-nested-advisory"
+check = "Security Audit (RustSec)"
+# The run is the "cargo audit every committed Cargo.lock" step verbatim. The
+# plant pins regex 1.5.4 (RUSTSEC-2022-0013) in codegen-kiln-oracle/Cargo.lock,
+# a nested lock the audit used to skip.
+run = '''
+set -u
+n=0
+rc=0
+for l in $(find . -name Cargo.lock -not -path '*/target/*' -not -path './.git/*' -not -path './ci-controls/*' | sort); do
+  n=$((n + 1))
+  echo "== $l"
+  cargo audit --deny warnings --file "$l" || rc=1
+done
+if [ "$n" -lt 4 ]; then
+  echo "::error::found $n Cargo.lock files, expected at least 4"
+  exit 1
+fi
+exit "$rc"
+'''
+plant = "ci-controls/audit-nested-advisory"
+expect = "fail"
+stderr_or_stdout_matches = 'RUSTSEC-2022-0013'

@@ -1,0 +1,8 @@
+# Planted by ci-controls.toml (lock-out-of-date): a lock that records
+# codegen-kiln-oracle with none of its dependencies, so it no longer satisfies
+# codegen-kiln-oracle/Cargo.toml and `cargo metadata --locked` must refuse it.
+version = 4
+
+[[package]]
+name = "codegen-kiln-oracle"
+version = "0.0.0"
