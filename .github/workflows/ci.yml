@@ -444,6 +444,11 @@ jobs:
         run: |
           set -euo pipefail
           "$VARVE_INSTALL_DIR/varve" install
+          # The runner image has its own tools in /usr/local/bin (warte);
+          # verify refuses a layer whose tools PATH would shadow, so put
+          # this job's shims first.
+          "$VARVE_INSTALL_DIR/varve" shim install
+          export PATH="$VARVE_ROOT/shims:$PATH"
           "$VARVE_INSTALL_DIR/varve" verify
           "$VARVE_INSTALL_DIR/varve" which kiln
       - name: Build spar-wasm (wasm32-wasip2)
