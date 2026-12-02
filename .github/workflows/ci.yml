@@ -401,6 +401,77 @@ jobs:
           SPAR_WASM_COMPONENT="$PWD/target/wasm32-wasip2/release/spar_wasm.wasm" \
             cargo test -p spar --test wasm_component_agreement -- --include-ignored --nocapture
 
+  # ── Kiln component smoke (advisory) ─────────────────────────────────
+  # The same spar-wasm component the oracle above runs under wasmtime, taken
+  # through our own chain: `meld fuse --reproducible` to a core module, then
+  # the kiln interpreter. Tools come from the varve pin in ci/kiln-advisory/
+  # (covalent 2026.11.33: meld 0.73.0, kiln 0.9.1, wasm-tools 1.263.0).
+  # What it checks: two fusions are byte-identical, the fused module
+  # validates, and kiln runs four exports to completion without a trap.
+  # What it cannot check yet: kiln 0.9.1 takes only scalar --arg values and
+  # prints the core return (a result-area pointer), so analyze's diagnostics
+  # cannot be compared with wasmtime's (pulseengine/kiln#753). Advisory until
+  # that lands; the owner decides whether it becomes required.
+  kiln-component:
+    name: Kiln component smoke (advisory)
+    continue-on-error: true
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: nightly-2026-08-26
+          targets: wasm32-wasip2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: A fresh varve root for this job (never the shared ~/.varve)
+        # On the self-hosted pool ~/.varve persists across jobs and repos; a
+        # newer layer there raises the line's anti-rollback mark (synth#1236,
+        # ordeal#322). Everything this job installs stays under RUNNER_TEMP.
+        run: |
+          echo "VARVE_ROOT=$RUNNER_TEMP/varve" >> "$GITHUB_ENV"
+          echo "VARVE_INSTALL_DIR=$RUNNER_TEMP/varve/bin" >> "$GITHUB_ENV"
+      - name: Install varve client v0.47.0 into the per-job root
+        run: |
+          set -euo pipefail
+          case "$VARVE_ROOT" in "$RUNNER_TEMP"/*) ;; *) echo "::error::VARVE_ROOT is not per-job: $VARVE_ROOT"; exit 1 ;; esac
+          curl -fsSL https://github.com/pulseengine/varve/releases/download/v0.47.0/install.sh | sh
+          "$VARVE_INSTALL_DIR/varve" --version | grep -q "0.47.0"
+      - name: varve install + verify the pinned layer
+        working-directory: ci/kiln-advisory
+        run: |
+          set -euo pipefail
+          "$VARVE_INSTALL_DIR/varve" install
+          "$VARVE_INSTALL_DIR/varve" verify
+          "$VARVE_INSTALL_DIR/varve" which kiln
+      - name: Build spar-wasm (wasm32-wasip2)
+        run: cargo build --release --target wasm32-wasip2 -p spar-wasm
+      - name: meld fuse twice, validate, run exports on kiln
+        working-directory: ci/kiln-advisory
+        env:
+          SOURCE_DATE_EPOCH: "0"
+        run: |
+          set -euo pipefail
+          V="$VARVE_INSTALL_DIR/varve"
+          W="$GITHUB_WORKSPACE/target/wasm32-wasip2/release/spar_wasm.wasm"
+          O="$RUNNER_TEMP/kiln-out"; mkdir -p "$O"
+          "$V" run meld fuse --reproducible --memory multi --emit-import-map "$O/map.json" -o "$O/fused1.wasm" "$W"
+          "$V" run meld fuse --reproducible --memory multi --emit-import-map "$O/map2.json" -o "$O/fused2.wasm" "$W"
+          sha256sum "$O/fused1.wasm" "$O/fused2.wasm"
+          cmp "$O/fused1.wasm" "$O/fused2.wasm"
+          "$V" run wasm-tools validate --features all "$O/fused1.wasm"
+          run() {
+            out=$("$V" run kiln --wasi --import-map "$O/map.json" --function "$1" "${@:2}" "$O/fused1.wasm" 2>&1) || { echo "$out"; echo "::error::kiln failed on $1"; return 1; }
+            echo "$out" | grep -q "Function '$1' returned 1 value" || { echo "$out"; echo "::error::kiln gave no result for $1"; return 1; }
+            echo "ok $1"
+          }
+          run 'pulseengine:rivet/adapter@0.1.0#id'
+          run 'pulseengine:rivet/adapter@0.1.0#name'
+          run 'pulseengine:rivet/adapter@0.1.0#supported-types'
+          run 'pulseengine:rivet/renderer@0.1.0#analyze' --arg 0 --arg 0
+
   # ── Bench compile smoke (fast regression gate) ──────────────────────
   bench-smoke:
     name: Bench compile smoke
