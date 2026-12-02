@@ -14,11 +14,15 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
-# default-features = false + wasmtime 36's full default set MINUS `cache`.
+# default-features = false + wasmtime 36's full default set MINUS `cache`
+# and `profiling`.
 # `cache` (on-disk compiled-module cache) pulls wasmtime-internal-cache ->
 # zstd 0.13 / zstd-safe 7 / zstd-sys 2.0, which carry RUSTSEC-2026-0391,
 # -0398, -0403, -0410 (and a run of unsound advisories) with no fix
 # reachable on the 0.13 line. This oracle never configures a module cache.
+# `profiling` pulls fxprof-processed-profile -> fxhash 0.2.1
+# (RUSTSEC-2025-0057, unmaintained); this oracle never sets a
+# ProfilingStrategy.
 # Keep this list in sync with wasmtime's `default` on every wasmtime bump.
 wasmtime = { version = "36", default-features = false, features = [
     "async",
@@ -26,7 +30,6 @@ wasmtime = { version = "36", default-features = false, features = [
     "gc-drc",
     "gc-null",
     "wat",
-    "profiling",
     "parallel-compilation",
     "cranelift",
     "pooling-allocator",
