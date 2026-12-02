@@ -1566,19 +1566,16 @@ fn lower_single_property_association(node: &SyntaxNode) -> Option<PropertyAssoci
                 .join(", ")
         });
 
-    // Extract the optional `in binding (Classifier)` clause: the text between
-    // its parentheses, whitespace removed.
+    // Extract the optional `in binding (Classifier)` clause: the text of its
+    // CLASSIFIER_REF node, whitespace removed.
     let in_binding = node
         .children()
         .find(|c| c.kind() == SyntaxKind::IN_BINDING)
-        .map(|b| {
-            let t = b.text().to_string();
-            let inner = match (t.find('('), t.rfind(')')) {
-                (Some(l), Some(r)) if l < r => t[l + 1..r].to_string(),
-                _ => t,
-            };
-            inner.split_whitespace().collect::<String>()
-        });
+        .and_then(|b| {
+            b.children()
+                .find(|c| c.kind() == SyntaxKind::CLASSIFIER_REF)
+        })
+        .map(|c| c.text().to_string().split_whitespace().collect::<String>());
 
     // Extract modal qualifiers (in modes)
     let in_modes = node

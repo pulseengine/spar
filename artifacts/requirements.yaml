@@ -8557,14 +8557,15 @@ artifacts:
       as a real repeat - SmaccmPhase2 IVORY.aadl (Period and
       Dispatch_Protocol twice on userInputTask and blinkTask, Period 200 ms
       then 50 ms) and SmaccmPhaseIII/IIIV2 can_node.aadl and uart.aadl
-      (SMACCM_SYS::Sends_Events_To twice on a port). MUTANTS, cargo-mutants
-      27.1.0 --in-diff vs 7703cbd, --test-workspace=true: 26 mutants, 15
-      caught, 7 unviable, 0 missed, 4 timeouts (300 s, run at --jobs 2). One
-      timeout, t[l + 1..r] to t[l - 1..r] in the in-binding lowering, passed
-      the analysis tests when applied by hand, so
-      in_binding_lowers_to_its_classifier (spar-hir-def) was added and
-      kills it. The other 3 replace whole sysml2 and wit lowering functions
-      the diff touches only to set in_binding: None. NOT CLAIMED: an
+      (SMACCM_SYS::Sends_Events_To twice on a port). MUTANTS: the first cut
+      read the binding by slicing the clause text between its parentheses;
+      CI's in-diff run (job 143631757166) found 2 survivors in that slice's
+      `l < r` guard, which parser output can never make false, and a local
+      run had hidden them behind timeouts. The binding is now the text of
+      the clause's CLASSIFIER_REF node, with no guard; cargo-mutants 27.1.0
+      --in-diff on lower.rs: 4 mutants, 3 caught, 1 unviable, 0 missed.
+      in_binding_lowers_to_its_classifier (spar-hir-def) pins the lowered
+      value. NOT CLAIMED: an
       unqualified name and its set-qualified form (Period,
       Timing_Properties::Period) are not compared, which needs name
       resolution; associations inherited through extends are not compared
