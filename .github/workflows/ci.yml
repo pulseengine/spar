@@ -437,13 +437,18 @@ jobs:
         run: |
           set -euo pipefail
           case "$VARVE_ROOT" in "$RUNNER_TEMP"/*) ;; *) echo "::error::VARVE_ROOT is not per-job: $VARVE_ROOT"; exit 1 ;; esac
-          curl -fsSL https://github.com/pulseengine/varve/releases/download/v0.47.0/install.sh | sh
+          curl -fsSL https://github.com/pulseengine/varve/releases/download/v0.47.0/install.sh | sh -s -- --version v0.47.0
           "$VARVE_INSTALL_DIR/varve" --version | grep -q "0.47.0"
       - name: varve install + verify the pinned layer
         working-directory: ci/kiln-advisory
         run: |
           set -euo pipefail
           "$VARVE_INSTALL_DIR/varve" install
+          # The runner image has its own tools in /usr/local/bin (warte);
+          # verify refuses a layer whose tools PATH would shadow, so put
+          # this job's shims first.
+          "$VARVE_INSTALL_DIR/varve" shim install
+          export PATH="$VARVE_ROOT/shims:$PATH"
           "$VARVE_INSTALL_DIR/varve" verify
           "$VARVE_INSTALL_DIR/varve" which kiln
       - name: Build spar-wasm (wasm32-wasip2)
