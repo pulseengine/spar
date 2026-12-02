@@ -1,0 +1,9 @@
+# Planted by ci-controls.toml (audit-nested-advisory): regex 1.5.4 carries
+# RUSTSEC-2022-0013. Overlaid onto codegen-kiln-oracle/Cargo.lock in a scratch
+# copy only; the audit must report it.
+version = 4
+
+[[package]]
+name = "regex"
+version = "1.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"

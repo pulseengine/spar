@@ -532,8 +532,55 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cargo-audit
-      - name: cargo audit (informational advisories included)
-        run: cargo audit --deny warnings
+      # Every Cargo workspace root (a Cargo.toml with [workspace]) must have a
+      # committed Cargo.lock that satisfies its manifest. A checkout holds only
+      # committed files, so "present here" means committed. --locked fails when
+      # a lock is missing an entry or no longer matches its manifest; with every
+      # lock current, the unlocked cargo commands elsewhere in CI (cargo fuzz,
+      # cargo mutants, cargo kani, cargo llvm-cov, ...) resolve exactly what is
+      # committed. The floor of 4 is the root, fuzz/, codegen-exec-oracle/ and
+      # codegen-kiln-oracle/. ci-controls/ is skipped: it holds the planted
+      # inputs. Planted control: ci-controls/lock-out-of-date.
+      - name: Every Cargo workspace has a current, committed Cargo.lock
+        run: |
+          set -eu
+          n=0
+          for m in $(find . -name Cargo.toml -not -path '*/target/*' -not -path './.git/*' -not -path './ci-controls/*' | sort); do
+            grep -q '^\[workspace\]' "$m" || continue
+            n=$((n + 1))
+            d=$(dirname "$m")
+            if [ ! -f "$d/Cargo.lock" ]; then
+              echo "::error file=$m::workspace root with no committed Cargo.lock"
+              exit 1
+            fi
+            echo "== $d/Cargo.lock"
+            if ! cargo metadata --locked --format-version 1 --manifest-path "$m" > /dev/null; then
+              echo "::error file=$d/Cargo.lock::out of date with $m (a version bump of the spar crates does this too). Refresh it: cargo metadata --format-version 1 --manifest-path $m > /dev/null, then commit $d/Cargo.lock"
+              exit 1
+            fi
+          done
+          if [ "$n" -lt 4 ]; then
+            echo "::error::found $n Cargo workspace roots, expected at least 4"
+            exit 1
+          fi
+      # Every committed Cargo.lock, not only the root one: codegen-exec-oracle
+      # carried five wasmtime advisories while this step audited ./Cargo.lock
+      # alone. Planted control: ci-controls/audit-nested-advisory.
+      - name: cargo audit every committed Cargo.lock (informational advisories included)
+        run: |
+          set -u
+          n=0
+          rc=0
+          for l in $(find . -name Cargo.lock -not -path '*/target/*' -not -path './.git/*' -not -path './ci-controls/*' | sort); do
+            n=$((n + 1))
+            echo "== $l"
+            cargo audit --deny warnings --file "$l" || rc=1
+          done
+          if [ "$n" -lt 4 ]; then
+            echo "::error::found $n Cargo.lock files, expected at least 4"
+            exit 1
+          fi
+          exit "$rc"
 
   qcw-yang:
     name: 802.1Qcw YANG export schema validation (advisory)
