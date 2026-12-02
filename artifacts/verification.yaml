@@ -5544,3 +5544,28 @@ artifacts:
         target: REQ-JSON-SCHEMA-VERSION-001
       - type: verifies
         target: REQ-JSON-SCHEMA-VERSION-001
+
+  - id: TEST-AADL-PROPERTY-DUPLICATE-001
+    type: feature
+    title: PROP-DUPLICATE fires on a repeated plain association and on no legal variant
+    status: implemented
+    description: |-
+      crates/spar-cli/tests/property_duplicate.rs, 8 cases through spar analyze --format json:
+      - two, and three, plain Period associations on a thread type give exactly one PROP-DUPLICATE naming Period and the type;
+      - Period and PERIOD are one property;
+      - the same applies-to target twice warns and names the target;
+      - controls with no warning: a single Period, a +=> pair, two applies-to targets, two modes.
+      The 4 warning cases fail with the call removed from spar analyze; the 4 controls pass either way.
+      Unit tests in crates/spar-analysis/src/property_rules.rs: one duplicated pair on each of the 8 owner kinds, reported once at its own path; set-qualified vs unqualified, different modes, an append plus a plain association and two in-binding classifiers give none, while the same modes in another order and the same binding spelled differently each give one.
+    release: v0.50.0
+    tags: [properties, legality]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar --test property_duplicate
+        - run: cargo test -p spar-analysis --lib prop_duplicate
+    links:
+      - type: satisfies
+        target: REQ-AADL-PROPERTY-DUPLICATE-001
+      - type: verifies
+        target: REQ-AADL-PROPERTY-DUPLICATE-001

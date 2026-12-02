@@ -713,6 +713,10 @@ pub struct PropertyAssociationItem {
     pub typed_value: Option<PropertyExpr>,
     /// Whether this is an append association (`+=>`).
     pub is_append: bool,
+    /// The classifier named by an `in binding (...)` clause, as written with
+    /// whitespace removed; `None` without one. Two associations of a property
+    /// in different bindings are not duplicates (#684).
+    pub in_binding: Option<String>,
     /// Optional `applies to` path (e.g., `sub1.feat1`).
     pub applies_to: Option<String>,
     /// Modes in which this property value applies.

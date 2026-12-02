@@ -1,10 +1,10 @@
 //! Property association validation rules (AS5506 §11).
 //!
 //! Validates property associations on the instance model:
-//! - **PROP-DUPLICATE** — not checked here. The instance's PropertyMap keeps
-//!   at most one non-append value per property (a later association replaces
-//!   the earlier ones), so duplicates are gone before this pass runs. The
-//!   former check could never fire and was removed (#684).
+//! - **PROP-DUPLICATE** — checked on the ItemTree by
+//!   [`check_duplicate_associations`], not by this instance pass: the
+//!   instance's PropertyMap keeps at most one non-append value per property,
+//!   so duplicates are gone before an instance pass runs (#684).
 //! - **PROP-VALUE-TYPE** — Property value expression variant should be
 //!   compatible with the declared property type
 //! - **PROP-RANGE-ORDER** — Range property values: lower bound <= upper bound
@@ -16,7 +16,7 @@
 //!   AADL: an error, and the value is ignored (#546)
 
 use spar_hir_def::instance::SystemInstance;
-use spar_hir_def::item_tree::PropertyExpr;
+use spar_hir_def::item_tree::{ItemTree, PropertyAssociationIdx, PropertyExpr};
 
 use crate::{Analysis, AnalysisDiagnostic, Severity, component_path};
 
@@ -423,6 +423,145 @@ fn check_applies_to(
             });
         }
     }
+}
+
+/// PROP-DUPLICATE (AS5506 §11, #684): two non-append associations of the
+/// same property on the same element, for the same `applies to` target and
+/// the same modes. Runs on the [`ItemTree`] because the instance's
+/// PropertyMap keeps only the last non-append value, so the duplicate is gone
+/// by the time an instance-level pass could see it.
+///
+/// Associations in different modes or in different `in binding` classifiers
+/// are not duplicates. Names, the `applies to` path, the binding classifier
+/// and mode names compare case-insensitively.
+/// An unqualified name and a set-qualified one (`Period` and
+/// `Timing_Properties::Period`) are counted as different properties, since
+/// telling them apart needs name resolution. An `+=>` association is never a
+/// duplicate.
+pub fn check_duplicate_associations(tree: &ItemTree) -> Vec<AnalysisDiagnostic> {
+    let mut diags = Vec::new();
+    let mut check = |owner: Vec<String>, assocs: &[PropertyAssociationIdx]| {
+        let mut seen: Vec<DupKey> = Vec::new();
+        let mut reported: Vec<DupKey> = Vec::new();
+        for &idx in assocs {
+            let pa = &tree.property_associations[idx];
+            if pa.is_append {
+                continue;
+            }
+            let key = dup_key(pa);
+            if seen.contains(&key) {
+                if !reported.contains(&key) {
+                    let target = match &pa.applies_to {
+                        Some(t) => format!(" applied to '{t}'"),
+                        None => String::new(),
+                    };
+                    diags.push(AnalysisDiagnostic {
+                        severity: Severity::Warning,
+                        message: format!(
+                            "PROP-DUPLICATE: property '{}'{} has more than one non-append \
+                             association on '{}'; only the last one is used (AS5506 §11)",
+                            pa.name,
+                            target,
+                            owner.join(".")
+                        ),
+                        path: owner.clone(),
+                        analysis: "property_rules".to_string(),
+                        data: None,
+                    });
+                    reported.push(key);
+                }
+            } else {
+                seen.push(key);
+            }
+        }
+    };
+
+    for (_, ct) in tree.component_types.iter() {
+        let owner = vec![ct.name.as_str().to_string()];
+        check(owner.clone(), &ct.property_associations);
+        for &f in &ct.features {
+            let feat = &tree.features[f];
+            let mut p = owner.clone();
+            p.push(feat.name.as_str().to_string());
+            check(p, &feat.property_associations);
+        }
+        for &f in &ct.flow_specs {
+            let fs = &tree.flow_specs[f];
+            let mut p = owner.clone();
+            p.push(fs.name.as_str().to_string());
+            check(p, &fs.property_associations);
+        }
+    }
+    for (_, ci) in tree.component_impls.iter() {
+        let owner = vec![format!("{}.{}", ci.type_name, ci.impl_name)];
+        check(owner.clone(), &ci.property_associations);
+        for &s in &ci.subcomponents {
+            let sub = &tree.subcomponents[s];
+            let mut p = owner.clone();
+            p.push(sub.name.as_str().to_string());
+            check(p, &sub.property_associations);
+        }
+        for &c in &ci.connections {
+            let conn = &tree.connections[c];
+            let mut p = owner.clone();
+            p.push(conn.name.as_str().to_string());
+            check(p, &conn.property_associations);
+        }
+        for &f in &ci.flow_impls {
+            let fi = &tree.flow_impls[f];
+            let mut p = owner.clone();
+            p.push(fi.name.as_str().to_string());
+            check(p, &fi.property_associations);
+        }
+        for &e in &ci.end_to_end_flows {
+            let ete = &tree.end_to_end_flows[e];
+            let mut p = owner.clone();
+            p.push(ete.name.as_str().to_string());
+            check(p, &ete.property_associations);
+        }
+    }
+    diags
+}
+
+/// (property set, property name, applies-to, in-binding classifier, modes),
+/// lower-cased; modes sorted so their order in the source does not matter.
+type DupKey = (
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+);
+
+fn dup_key(pa: &spar_hir_def::item_tree::PropertyAssociationItem) -> DupKey {
+    let mut modes: Vec<String> = if pa.modal_values.is_empty() {
+        pa.in_modes
+            .iter()
+            .map(|m| m.as_str().to_ascii_lowercase())
+            .collect()
+    } else {
+        pa.modal_values
+            .iter()
+            .flat_map(|v| v.in_modes.iter())
+            .map(|m| m.as_str().to_ascii_lowercase())
+            .collect()
+    };
+    modes.sort();
+    modes.dedup();
+    (
+        pa.name
+            .property_set
+            .as_ref()
+            .map(|s| s.as_str().to_ascii_lowercase()),
+        pa.name.property_name.as_str().to_ascii_lowercase(),
+        pa.applies_to.as_ref().map(|t| {
+            t.split_whitespace()
+                .collect::<String>()
+                .to_ascii_lowercase()
+        }),
+        pa.in_binding.as_ref().map(|b| b.to_ascii_lowercase()),
+        modes,
+    )
 }
 
 #[cfg(test)]
@@ -1929,5 +2068,117 @@ mod tests {
             arith_errors(&run("-180 .. 180", range(int(-180, None), int(180, None)))).is_empty()
         );
         assert!(arith_errors(&run("-C", PropertyExpr::Enum(Name::new("C")))).is_empty());
+    }
+
+    // ── PROP-DUPLICATE on the ItemTree (#684) ──────────────────────
+
+    fn dup_paths(src: &str) -> Vec<String> {
+        let db = spar_hir_def::HirDefDatabase::default();
+        let file = spar_base_db::SourceFile::new(&db, "dup.aadl".to_string(), src.to_string());
+        let tree = spar_hir_def::file_item_tree(&db, file);
+        let mut out: Vec<String> = check_duplicate_associations(tree)
+            .iter()
+            .inspect(|d| {
+                assert_eq!(d.severity, Severity::Warning);
+                assert_eq!(d.analysis, "property_rules");
+                assert!(
+                    d.message.starts_with("PROP-DUPLICATE: property '"),
+                    "{}",
+                    d.message
+                );
+            })
+            .map(|d| d.path.join("/"))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// One duplicated pair on every kind of element that owns property
+    /// associations; each must be reported once, at its own path.
+    #[test]
+    fn prop_duplicate_reaches_every_owner_kind() {
+        let src = r#"
+package D
+public
+  process P
+    features
+      i : in data port { Queue_Size => 1; Queue_Size => 2; };
+      o : out data port;
+    flows
+      fs : flow path i -> o { Latency => 1 ms .. 2 ms; Latency => 1 ms .. 3 ms; };
+    properties
+      Period => 10 ms;
+      Period => 20 ms;
+  end P;
+  process implementation P.i
+    subcomponents
+      t : thread T { Priority => 1; Priority => 2; };
+    connections
+      c : port i -> o { Timing => immediate; Timing => delayed; };
+    flows
+      fs : flow path i -> c -> o { Latency => 1 ms .. 2 ms; Latency => 1 ms .. 3 ms; };
+    properties
+      Stack_Size => 1 KByte;
+      Stack_Size => 2 KByte;
+  end P.i;
+  thread T
+  end T;
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      p : process P.i;
+    flows
+      e : end to end flow p.fs { Latency => 1 ms .. 2 ms; Latency => 1 ms .. 3 ms; };
+  end S.i;
+end D;
+"#;
+        assert_eq!(
+            dup_paths(src),
+            vec![
+                "P", "P.i", "P.i/c", "P.i/fs", "P.i/t", "P/fs", "P/i", "S.i/e"
+            ],
+        );
+    }
+
+    #[test]
+    fn prop_duplicate_keys_on_set_target_and_modes() {
+        let src = r#"
+package D
+public
+  thread T
+    properties
+      Period => 10 ms;
+      Timing_Properties::Period => 20 ms;
+      Priority => 1 in modes (a);
+      Priority => 2 in modes (b);
+      Deadline => 5 ms in modes (a, b);
+      Deadline => 6 ms in modes (b, a);
+      Source_Text +=> ("x.c");
+      Source_Text => ("y.c");
+      Compute_Execution_Time => 0 ms .. 10 ms in binding (P.slow);
+      Compute_Execution_Time => 0 ms .. 8 ms in binding (P.fast);
+      Stack_Size => 1 KByte in binding (P.fast);
+      Stack_Size => 2 KByte in binding ( p . FAST );
+  end T;
+end D;
+"#;
+        // Unqualified vs set-qualified Period: not compared. Priority in
+        // different modes: not a duplicate. Deadline in the same modes in a
+        // different order: a duplicate. An append and one plain association
+        // of Source_Text: not a duplicate. Compute_Execution_Time in two
+        // bindings (OSATE PropertyViewerExamples Page_220): not a duplicate.
+        // Stack_Size twice in the same binding, spelled differently: a
+        // duplicate.
+        let db = spar_hir_def::HirDefDatabase::default();
+        let file = spar_base_db::SourceFile::new(&db, "k.aadl".to_string(), src.to_string());
+        let tree = spar_hir_def::file_item_tree(&db, file);
+        let d = check_duplicate_associations(tree);
+        let mut names: Vec<&str> = d
+            .iter()
+            .map(|x| x.message.split('\'').nth(1).unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["Deadline", "Stack_Size"], "{d:?}");
     }
 }
