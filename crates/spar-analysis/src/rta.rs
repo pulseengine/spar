@@ -258,9 +258,18 @@ impl RtaAnalysis {
 
                 // Record a handler_chain mapping so we can emit the
                 // IrqResponseBudget when we see the handler thread.
-                if let Some(server_name) = bh_server
-                    && let Some(&handler_idx) = component_name_index.get(&server_name)
-                {
+                // The reference resolves from the component that declared
+                // the association, by containment path (`proc.handler`),
+                // as binding_rules resolves it (REQ-AADL-REF-CONTEXT-001,
+                // #679); a reference that does not resolve there falls
+                // back to the bare-name index, as before.
+                let handler = bh_server.and_then(|server_name| {
+                    let ctx = instance.reference_context(idx, "Spar_Timing", "Bottom_Half_Server");
+                    instance
+                        .resolve_reference(ctx, &server_name)
+                        .or_else(|| component_name_index.get(&server_name).copied())
+                });
+                if let Some(handler_idx) = handler {
                     let latency = binding
                         .as_ref()
                         .and_then(|cpu| processor_latency.get(cpu))

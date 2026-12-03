@@ -126,3 +126,46 @@ fn fixture_multi_isr_same_cpu() {
 fn fixture_jittered_chain() {
     check_fixture("jittered_chain.aadl", "Jittered", "Sys", "impl");
 }
+
+/// binding_rules must resolve every binding the RTA fixtures make: rta
+/// computes response times on `cpu1`, so the binding check has to find
+/// `cpu1` too (#679). Before #679 the bindings sat on the classifiers as
+/// `reference (cpu1)`, which does not resolve from the declaring classifier
+/// (REQ-AADL-REF-CONTEXT-001), and binding_rules reported 7 missing targets
+/// across the three fixtures while scheduling and rta used the same binding.
+// rivet: verifies REQ-AADL-REF-CONTEXT-001
+#[test]
+fn rta_fixture_bindings_resolve_in_binding_rules() {
+    use spar_analysis::binding_rules::BindingRuleAnalysis;
+    let fixtures = [
+        ("irq_brake_handler.aadl", "BrakeIrq", "BrakeSys", "impl"),
+        ("multi_isr_same_cpu.aadl", "MultiIsr", "Sys", "impl"),
+        ("jittered_chain.aadl", "Jittered", "Sys", "impl"),
+    ];
+    for (aadl_name, pkg, sys, sys_impl) in fixtures {
+        let src = std::fs::read_to_string(fixtures_dir().join(aadl_name)).unwrap();
+        let db = spar_hir_def::HirDefDatabase::default();
+        let file = spar_base_db::SourceFile::new(&db, "fixture.aadl".to_string(), src);
+        let scope = GlobalScope::from_trees(vec![file_item_tree(&db, file)]);
+        let inst = SystemInstance::instantiate(
+            &scope,
+            &Name::new(pkg),
+            &Name::new(sys),
+            &Name::new(sys_impl),
+        );
+        assert!(
+            inst.component_count() > 0,
+            "{aadl_name}: instantiation failed"
+        );
+        let errors: Vec<String> = BindingRuleAnalysis
+            .analyze(&inst)
+            .into_iter()
+            .filter(|d| d.severity == spar_analysis::Severity::Error)
+            .map(|d| d.message)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "{aadl_name}: binding_rules errors: {errors:?}"
+        );
+    }
+}
