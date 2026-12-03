@@ -679,9 +679,9 @@ checksum = "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
 
 [[package]]
 name = "good_lp"
-version = "1.15.2"
+version = "1.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "745190412d5ff4a54335cd16229a475ad3fb8f5474a5c1358292d62932187ea7"
+checksum = "c4255eb1d65eea322f73a326038f2bcec19dae13ca50fa557da19b03274b4d56"
 dependencies = [
  "fnv",
  "highs",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "spar-analysis"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "la-arena",
  "rustc-hash 2.1.3",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "spar-annex"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
  "spar-syntax",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "spar-base-db"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
  "salsa",
@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "spar-codegen"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "la-arena",
  "serde",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "spar-hir-def"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "la-arena",
  "rowan",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "spar-network"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "good_lp",
  "spar-hir-def",
@@ -1635,14 +1635,14 @@ dependencies = [
 
 [[package]]
 name = "spar-parser"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
 ]
 
 [[package]]
 name = "spar-syntax"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
  "spar-parser",

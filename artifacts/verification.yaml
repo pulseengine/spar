@@ -5218,7 +5218,7 @@ artifacts:
     status: proposed
     description: |-
       release.yml job verify-cross-arch-binaries (needed by create-release) unpacks the shipped archives of aarch64-unknown-linux-gnu (on ubuntu-24.04-arm) and x86_64-apple-darwin (under Rosetta 2 on macos-15) and asserts `spar --version` equals the tag and an unknown command exits 2. The build job's #422 step fails any cross-arch target not listed in CHECKED_DOWNSTREAM. Evidence for verified: the next tag's release run, where both targets print the tag in this job and the build job prints the deferral notice for exactly those two. Local checks of both scripts are recorded on REQ-RELEASE-VERSION-CROSSARCH-001. There are no steps here: the job runs only on a tag push, so this stays proposed (tools/check_evidence_steps.py) until that run exists. 2026-11-20: x86_64-apple-darwin is no longer built (Intel macOS builds stopped fleet-wide); verify-cross-arch-binaries now checks aarch64-unknown-linux-gnu only and its Rosetta 2 step is removed.
-    release: v0.50.0
+    release: v0.51.0
     tags: [release, guardrail, ci]
     fields:
       method: workflow-inspection
@@ -5328,48 +5328,14 @@ artifacts:
   - id: TEST-CLAIM-LEDGER-001
     type: feature
     title: README.md and COMPLIANCE.md claims are bound to evidence by claims.yaml and gated
-    description: >
-      Verifies REQ-CLAIM-LEDGER-001. `tools/check_claims.py` reads
-      `claims.yaml` in the required Format job and fails on four things: a
-      line matching a watch pattern (maturity word, competitive claim, stated
-      count, capability badge) that no ledger entry covers; a ledger entry
-      whose text is gone from its document; a claim whose evidence no longer
-      holds; and a contested count that differs from CONTESTED (exact,
-      two-sided). A glob matching nothing or a region marker that is gone
-      exits 2, never a pass.
-
-      MEASURED on the first run: 8 claims held by evidence, 6 contested, 3
-      narrative lines, 8 watch patterns over the 2 documents. The ledger found
-      a stale count at once: README.md said "16 subcommands" while the
-      COMMANDS table in spar-cli holds 19; corrected and bound with eq 19. The
-      contested six are the SysML v2 badge, "replaces the Eclipse/Java OSATE2
-      toolchain", "reaches well past what OSATE ... covers", and three v0.9.1
-      snapshots in COMPLIANCE.md ("production-grade", "18 crates", "10
-      analysis passes", three of whose named checks are no longer registered
-      passes). Their rewording is left to the maintainer.
-
-      REWORDED 2026-11-18 (owner decision 20261117T215723-6982d0, option
-      measured): the badge reads "SysML v2 partial" and is bound to the
-      spar-sysml2 crate; the OSATE sentence reads "an alternative to the
-      Eclipse/Java OSATE2 toolchain" and "reaches well past" is gone; the
-      two COMPLIANCE.md counts are dated to v0.9.1 and recorded as
-      narrative; the "production-grade" parenthetical points at the SysML v2
-      conformance requirement instead. CONTESTED is now 0: 9 claims held
-      by evidence, 5 narrative lines.
-
-      SELF-TEST: 18 cases. Five mutants are enrolled in
-      check_self_test_potency.py (MIN_COVERED 11 -> 12), each confirmed CAUGHT,
-      and three of them confirmed SURVIVED with their named case removed.
-      PLANTED: ci-controls.toml carries `claims-unledgered-overclaim` (a
-      "production-grade" line appended to README.md) and `claims-count-drift`
-      (a 24th crate); both pass under plant, green baseline and red plant.
-
-      NOT CLAIMED: that a gated claim is true, only that its stated evidence
-      still holds; that the watch list finds every claim (a claim worded
-      outside its patterns passes unseen); or anything about documents other
-      than README.md and COMPLIANCE.md. docs/designs/track-f-sysml-kerml-engagement.md
-      still says "production-grade" and "most mature" and is not watched.
-    status: implemented
+    description: |-
+      Verifies REQ-CLAIM-LEDGER-001. `tools/check_claims.py` reads `claims.yaml` in the required Format job and fails on four things: a line matching a watch pattern (maturity word, competitive claim, stated count, capability badge) that no ledger entry covers; a ledger entry whose text is gone from its document; a claim whose evidence no longer holds; and a contested count that differs from CONTESTED (exact, two-sided). A glob matching nothing or a region marker that is gone exits 2, never a pass.
+      MEASURED on the first run: 8 claims held by evidence, 6 contested, 3 narrative lines, 8 watch patterns over the 2 documents. The ledger found a stale count at once: README.md said "16 subcommands" while the COMMANDS table in spar-cli holds 19; corrected and bound with eq 19. The contested six are the SysML v2 badge, "replaces the Eclipse/Java OSATE2 toolchain", "reaches well past what OSATE ... covers", and three v0.9.1 snapshots in COMPLIANCE.md ("production-grade", "18 crates", "10 analysis passes", three of whose named checks are no longer registered passes). Their rewording is left to the maintainer.
+      REWORDED 2026-11-18 (owner decision 20261117T215723-6982d0, option measured): the badge reads "SysML v2 partial" and is bound to the spar-sysml2 crate; the OSATE sentence reads "an alternative to the Eclipse/Java OSATE2 toolchain" and "reaches well past" is gone; the two COMPLIANCE.md counts are dated to v0.9.1 and recorded as narrative; the "production-grade" parenthetical points at the SysML v2 conformance requirement instead. CONTESTED is now 0: 9 claims held by evidence, 5 narrative lines.
+      SELF-TEST: 18 cases. Five mutants are enrolled in check_self_test_potency.py (MIN_COVERED 11 -> 12), each confirmed CAUGHT, and three of them confirmed SURVIVED with their named case removed. PLANTED: ci-controls.toml carries `claims-unledgered-overclaim` (a "production-grade" line appended to README.md) and `claims-count-drift` (a 24th crate); both pass under plant, green baseline and red plant.
+      NOT CLAIMED: that a gated claim is true, only that its stated evidence still holds; that the watch list finds every claim (a claim worded outside its patterns passes unseen); or anything about documents other than README.md and COMPLIANCE.md. docs/designs/track-f-sysml-kerml-engagement.md still says "production-grade" and "most mature" and is not watched.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-CLAIM-LEDGER-001 [ OK ]; PR #631 (squash 3e5d4ae): merge_group CI 44227031410, Verification Gate 44227031419, Lean Proofs 44227031218 all success and PR #640 (squash fc613b4): merge_group CI 44646536284, Verification Gate 44646536162, Lean Proofs 44646536768 all success.
+    status: verified
     release: v0.50.0
     tags: [process, guardrail, claims, documentation, ci]
     fields:
@@ -5386,12 +5352,13 @@ artifacts:
   - id: TEST-VERIFY-GATE-DEFAULT-001
     type: feature
     title: The per-PR Verification Gate default is the frozen slice plus the Cargo.toml release, held to an independent count
-    status: implemented
+    status: verified
     description: |-
       The per-PR half of REQ-VERIFY-GATE-SCOPE-001 as decided on 2026-11-18 (option union). tools/verification_default_filter.py builds the default from Cargo.toml's version: `(and (= type "feature") (or (has-tag "v093") (has-tag "v0100") (= id "...") ...))`, the release half spelled as the ids of the features whose `release:` is that version, read from the YAML. It counts the union by parsing artifacts/*.yaml and safety/**/*.yaml with PyYAML, and verification-gate.yml passes the count to run_verification.py as --min-matched.
       MEASURED 2026-11-18 on 0.49.0: the script counts 25 (the frozen 20 plus 5 carrying v0.49.0, no overlap), and the generated filter matches 25 under both the gate's pinned rivet v0.7.0 (b7a17bef, built locally) and rivet 0.41.1. The first draft used `(= release "v0.49.0")`, which v0.7.0 does not know as a field: it matched 0 there and 5 under 0.41.1, so the gate would have read 20 against a floor of 25. All 5 release-scoped features pass locally.
       The first step is the script's self-test, 10 cases, among them the workspace version rather than a dependency's, the union count over nested safety/ files, the release ids named in the filter, the frozen slice alone when nothing carries the release, and an unparsable file as an error rather than a lower count. Five mutants are enrolled in tools/check_self_test_potency.py; vd-release-ignored and vd-release-ids-dropped each survived with their one case removed. The planted control `verify-gate-release-scoped` makes a failing feature with release v9.9.9 turn the release half red.
       NOT CLAIMED: right after a version bump the release half is empty and the default is the frozen 20 until artifacts carry the new release.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-VERIFY-GATE-DEFAULT-001 [ OK ]; PR #630 (squash ad7b6b2): merge_group CI 44183911538, Verification Gate 44183911568, Lean Proofs 44183911857 all success and PR #635 (squash 979c8de): merge_group CI 44369345043, Verification Gate 44369344348, Lean Proofs 44369344819 all success.
     release: v0.50.0
     tags: [ci, verification, guardrail]
     fields:
@@ -5408,10 +5375,11 @@ artifacts:
   - id: TEST-EMIT-ARCHITECTURE-V1-001
     type: feature
     title: The #664 fixture emits the expected architecture.v1 document, and malformed PE_Arch input exits 1
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/emit_architecture_v1.rs, 4 cases: the #664 fixture (pe_arch.aadl + example.aadl, root Example_Security::Security.impl, generated_at 2026-01-01T00:00:00Z) equals expected.architecture.json byte for byte with this crate's version in place of 0.49.0; --commit is written to source.commit and source.model is the file declaring the root package; a component without PE_Arch::Zone exits 1 naming the subcomponent; a protocol outside the schema enum exits 1 naming the connection. Three unit tests in crates/spar-cli/src/arch_v1.rs cover ids, the "name|kind|purpose" parser and the timestamp shape.
       The schema and warte checks are not steps here because they need the pinned warte binary: ci.yml job "Architecture export conformance" runs them. MEASURED 2026-11-26 with warte 1.6.51 macos-arm64 (sha256 d10c69c7...925b) and boon-cli 0.6.2: output valid, "3 zone(s), 6 component(s), 4 connection(s), 3 crossing a zone", rc 0; negative control passes the schema and fails warte with "c-cloud.credential: no such credential on that component", rc 1.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-EMIT-ARCHITECTURE-V1-001 [ OK ]; PR #667 (squash f5d826e): merge_group CI 45884304180, Verification Gate 45884304055, Lean Proofs 45884304048 all success.
     release: v0.50.0
     tags: [emit, warte, architecture]
     fields:
@@ -5428,7 +5396,7 @@ artifacts:
   - id: TEST-MODE-TRIGGER-PATH-001
     type: feature
     title: A subcomponent.port trigger is live and matched; a wrong path, an in port or a data port is reported once
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/mode_trigger_path.rs, 7 cases on a process with a thread subcomponent `launcher`:
       - `launcher.profile_loaded` (an out event port) gives no mode_* warning and no dead transition, and so does the same name in other letter case;
@@ -5437,6 +5405,7 @@ artifacts:
       - `launcher.level` (an out data port) gets mode_rules' event-port warning and no mode_check warning;
       - in the list `launcher.profile_loaded, go`, only `go` is dead.
       spar-hir-def's mode_trigger_paths_stay_whole checks that the lowering yields ["launcher.profile_loaded", "go"].
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-MODE-TRIGGER-PATH-001 [ OK ]; PR #675 (squash 7740df4): merge_group CI 45957989805, Verification Gate 45957989855, Lean Proofs 45957989767 all success.
     release: v0.50.0
     tags: [modes, lowering]
     fields:
@@ -5453,7 +5422,7 @@ artifacts:
   - id: TEST-EMIT-ZWINGER-PROFILE-001
     type: feature
     title: zwinger's reference mesh emits zwinger's expected profiles, and every network refusal exits 1 naming the element
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/emit_zwinger_profile.rs, 14 cases. Fixtures are copied verbatim from pulseengine/zwinger architecture/ at b16bccf:
       - agent.session and devices.session parse equal to expected/agent.yaml and expected/devices.yaml under a deny_unknown_fields copy of zwinger's Profile shape;
@@ -5465,6 +5434,7 @@ artifacts:
       - a missing or empty Profile_Name, an unknown --session, a missing --session and a trailing --session with no value exit 1;
       - an inline model shows that the nearest ancestor's Host applies and that a non-egress connection is ignored.
       One unit test in crates/spar-cli/src/zwinger_profile.rs mirrors zwinger's exact-host rule.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-EMIT-ZWINGER-PROFILE-001 [ OK ]; PR #677 (squash c46ea25): merge_group CI 45981243575, Verification Gate 45981243676, Lean Proofs 45981243579 all success.
     release: v0.50.0
     tags: [emit, zwinger, yaml]
     fields:
@@ -5481,13 +5451,14 @@ artifacts:
   - id: TEST-WASM-COMPONENT-HEADLESS-001
     type: feature
     title: The component's analyze export agrees with native spar analyze on 74 first-party roots, and reports a planted direction error
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/wasm_component_agreement.rs. Two ignored cases need SPAR_WASM_COMPONENT and wasmtime and run in ci.yml job "Wasm component oracle", a required check (owner-approved 2026-11-27):
       - component_agrees_with_native_analyze: every `system implementation` in the ACCEPT rows of test-data/interop/baseline/osate-first-party.tsv is a root. MEASURED 2026-11-27 with wasmtime 41.0.0 on macOS: 76 roots, 74 compared with 0 disagreements, 2 refused by both (car_integration.aadl and producer_consumer.aadl `with` packages from files beside them). MIN_ROOTS is 70.
       - planted_defect_is_reported_by_the_component: an inline model (const PLANTED, written to a temp dir so the first-party corpus does not count it) gives a direction_rules error on Top.impl.
       Potency, MEASURED the same day: a component built with the first diagnostic dropped gave 74 disagreements of 74.
       Two unignored cases cover the WAVE parser and root enumeration, and are the steps here.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-WASM-COMPONENT-HEADLESS-001 [ OK ]; PR #678 (squash 1ca9f71): merge_group CI 46032939314, Verification Gate 46032939259, Lean Proofs 46032939205 all success.
     release: v0.50.0
     tags: [wasm, component, wasmtime, oracle]
     fields:
@@ -5503,7 +5474,7 @@ artifacts:
   - id: TEST-ANALYZE-DIAGNOSTIC-DATA-001
     type: feature
     title: Diagnostic data restates its message on the zwinger reference mesh and on inline modal models, and is absent elsewhere
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/diagnostic_data.rs, 5 cases, through `spar analyze --format json`:
       - the zwinger reference mesh (tests/fixtures/zwinger_profile) gives 12 emv2_propagation chains; each one's chain_length, downstream count, error_type and origin's last segment equal the values in its message;
@@ -5511,6 +5482,7 @@ artifacts:
       - every other diagnostic there has no `data` key;
       - an inline model with an unconnected trigger port gives a mode_reachability dead transition with component, transition, source, destination and trigger;
       - an inline model with an unknown trigger and an undeclared destination gives two mode_check entries, trigger "nosuch" and trigger null.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-ANALYZE-DIAGNOSTIC-DATA-001 [ OK ]; PR #683 (squash 1cce2c6): merge_group CI 46161351477, Verification Gate 46161351516, Lean Proofs 46161351471 all success.
     release: v0.50.0
     tags: [analyze, json, diagnostics]
     fields:
@@ -5526,13 +5498,14 @@ artifacts:
   - id: TEST-JSON-SCHEMA-VERSION-001
     type: feature
     title: The instance and analyze JSON key sets match the v1 contract both ways on the zwinger reference mesh
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/instance_json_contract.rs, 4 cases:
       - `instance --format json` is the root node plus schema_version 1, and every node, feature and connection in the tree has each always-present key and no key outside the contract;
       - `instance --format json --analyze` has exactly schema_version, instance and diagnostics;
       - `analyze --format json` has exactly schema_version, root, packages, instance and diagnostics, with the same per-object checks;
       - the reference mesh output contains properties, typed_properties and data, so the optional keys are exercised.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-JSON-SCHEMA-VERSION-001 [ OK ]; PR #685 (squash 2f25bd9): merge_group CI 46178729290, Verification Gate 46178729113, Lean Proofs 46178729094 all success.
     release: v0.50.0
     tags: [json, contract]
     fields:
@@ -5548,7 +5521,7 @@ artifacts:
   - id: TEST-AADL-PROPERTY-DUPLICATE-001
     type: feature
     title: PROP-DUPLICATE fires on a repeated plain association and on no legal variant
-    status: implemented
+    status: verified
     description: |-
       crates/spar-cli/tests/property_duplicate.rs, 8 cases through spar analyze --format json:
       - two, and three, plain Period associations on a thread type give exactly one PROP-DUPLICATE naming Period and the type;
@@ -5557,6 +5530,7 @@ artifacts:
       - controls with no warning: a single Period, a +=> pair, two applies-to targets, two modes.
       The 4 warning cases fail with the call removed from spar analyze; the 4 controls pass either way.
       Unit tests in crates/spar-analysis/src/property_rules.rs: one duplicated pair on each of the 8 owner kinds, reported once at its own path; set-qualified vs unqualified, different modes, an append plus a plain association and two in-binding classifiers give none, while the same modes in another order and the same binding spelled differently each give one.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-AADL-PROPERTY-DUPLICATE-001 [ OK ]; PR #694 (squash 373aa15): merge_group CI 47038775557, Verification Gate 47038775536, Lean Proofs 47038775656 all success.
     release: v0.50.0
     tags: [properties, legality]
     fields:

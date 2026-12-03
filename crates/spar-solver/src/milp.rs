@@ -248,6 +248,41 @@ mod tests {
         }
     }
 
+    /// Fuzz smoke crash-37b0b93e (PR #697 CI run 47065997786): four threads
+    /// of utilization ~0.57 on three processors cannot fit, and HiGHS's MIP
+    /// run reported an error that good_lp's `solve()` turns into a panic
+    /// ("HiGHS error: invalid problem"). The contract is Ok or Err, never a
+    /// panic.
+    // rivet: verifies REQ-SOLVER-005
+    #[test]
+    fn milp_fuzz_crash_37b0b93e_returns_instead_of_panicking() {
+        let t =
+            |n: &str, p: u64, w: u64, b: Option<&str>| make_thread(n, p, w, b.map(str::to_string));
+        let constraints = ModelConstraints {
+            threads: vec![
+                t("t0", 25010, 93, None),
+                t("t1", 43361, 24929, Some("cpu1")),
+                t("t2", 6, 1, None),
+                t("t3", 43361, 25087, None),
+                t("t4", 65535, 255, None),
+                t("t5", 43361, 24673, None),
+                t("t6", 65425, 6, None),
+                t("t7", 43361, 25087, None),
+            ],
+            processors: vec![
+                make_processor("cpu0"),
+                make_processor("cpu1"),
+                make_processor("cpu2"),
+            ],
+            warnings: Vec::new(),
+        };
+        let r = solve_milp(&constraints);
+        assert!(
+            r.is_err(),
+            "four ~0.57 threads cannot fit on three processors: {r:?}"
+        );
+    }
+
     #[test]
     fn milp_simple_allocation() {
         // 2 threads, 2 processors -- should find a feasible assignment.

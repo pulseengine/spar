@@ -34,9 +34,9 @@ dependencies = [
 
 [[package]]
 name = "bindgen"
-version = "0.71.1"
+version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f58bf3d7db68cfbac37cfc485a8d711e87e064c3d0fe0435b92f7a407f9d6b3"
+checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
 dependencies = [
  "bitflags",
  "cexpr",
@@ -247,9 +247,9 @@ checksum = "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
 
 [[package]]
 name = "good_lp"
-version = "1.15.0"
+version = "1.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c071f15f0c38eb6445a8100660c5806f4c597b611f24442de1b31b87d41da5c"
+checksum = "c4255eb1d65eea322f73a326038f2bcec19dae13ca50fa557da19b03274b4d56"
 dependencies = [
  "fnv",
  "highs",
@@ -304,9 +304,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "highs"
-version = "2.0.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9f739d4b9d063219b2dfa00705d8f2127fcead4d053867a5557c953dc3a4b99"
+checksum = "7dfc791427e78fdc1a0a37983f79c20f86a0b7b7dfdb5d6a57a6f72d77cd9074"
 dependencies = [
  "highs-sys",
  "log",
@@ -314,9 +314,9 @@ dependencies = [
 
 [[package]]
 name = "highs-sys"
-version = "1.12.1"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c51d1e4e682c01dd882d2d0cd89b6725cd5805dd307d290aac0a37be6fe0c58"
+checksum = "b22814913bcde7f8056d1cb8b191800a4f62e150d7951cfa60776a0c15846ec8"
 dependencies = [
  "bindgen",
  "cmake",
@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "spar-analysis"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "la-arena",
  "rustc-hash 2.1.2",
@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "spar-annex"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
  "spar-syntax",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "spar-base-db"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
  "salsa",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "spar-codegen"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "la-arena",
  "serde",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "spar-hir-def"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "la-arena",
  "rowan",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "spar-network"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "good_lp",
  "spar-hir-def",
@@ -839,14 +839,14 @@ dependencies = [
 
 [[package]]
 name = "spar-parser"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
 ]
 
 [[package]]
 name = "spar-solver"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "good_lp",
  "la-arena",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "spar-syntax"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "rowan",
  "spar-parser",
