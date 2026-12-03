@@ -8529,3 +8529,50 @@ artifacts:
       model: claude-opus-5-5
       timestamp: 2026-11-28T18:00:00Z
     release: v0.50.0
+
+  - id: REQ-AADL-PROPERTY-DUPLICATE-001
+    type: requirement
+    title: "Two non-append associations of the same property on one element shall give a PROP-DUPLICATE warning"
+    status: implemented
+    description: >
+      property_rules claimed PROP-DUPLICATE (AS5506 §11) but read the
+      instance PropertyMap, where a later non-append association has already
+      replaced the earlier one, so the check could never fire and was removed
+      in #683 (#684). The check now runs on the ItemTree, where both
+      associations are still present:
+      property_rules::check_duplicate_associations, called by spar analyze,
+      spar verify and spar diff next to the other ItemTree checks. It visits
+      the associations of every component type and implementation, feature,
+      flow spec, subcomponent, connection, flow implementation and end-to-end
+      flow. Two associations are duplicates when both are non-append and they
+      share property set, property name, applies-to path, in-binding
+      classifier and mode set, compared case-insensitively with whitespace
+      ignored; one WARNING per duplicated key, naming the property, the
+      applies-to target and the element. To tell bindings apart the ItemTree
+      now records the `in binding (...)` classifier
+      (PropertyAssociationItem::in_binding); before it was dropped, and the
+      OSATE example PropertyViewerExamples/Page_220.aadl
+      (Compute_Execution_Time in two bindings) was a false positive. CORPUS
+      (2094 tracked .aadl files): 10 warnings in 5 files, each read by hand
+      as a real repeat - SmaccmPhase2 IVORY.aadl (Period and
+      Dispatch_Protocol twice on userInputTask and blinkTask, Period 200 ms
+      then 50 ms) and SmaccmPhaseIII/IIIV2 can_node.aadl and uart.aadl
+      (SMACCM_SYS::Sends_Events_To twice on a port). MUTANTS: the first cut
+      read the binding by slicing the clause text between its parentheses;
+      CI's in-diff run (job 143631757166) found 2 survivors in that slice's
+      `l < r` guard, which parser output can never make false, and a local
+      run had hidden them behind timeouts. The binding is now the text of
+      the clause's CLASSIFIER_REF node, with no guard; cargo-mutants 27.1.0
+      --in-diff on lower.rs: 4 mutants, 3 caught, 1 unviable, 0 missed.
+      in_binding_lowers_to_its_classifier (spar-hir-def) pins the lowered
+      value. NOT CLAIMED: an
+      unqualified name and its set-qualified form (Period,
+      Timing_Properties::Period) are not compared, which needs name
+      resolution; associations inherited through extends are not compared
+      with local ones.
+    tags: [aadl, properties, analysis, legality, bug]
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-02T15:00:00Z
+    release: v0.50.0

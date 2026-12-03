@@ -1566,6 +1566,17 @@ fn lower_single_property_association(node: &SyntaxNode) -> Option<PropertyAssoci
                 .join(", ")
         });
 
+    // Extract the optional `in binding (Classifier)` clause: the text of its
+    // CLASSIFIER_REF node, whitespace removed.
+    let in_binding = node
+        .children()
+        .find(|c| c.kind() == SyntaxKind::IN_BINDING)
+        .and_then(|b| {
+            b.children()
+                .find(|c| c.kind() == SyntaxKind::CLASSIFIER_REF)
+        })
+        .map(|c| c.text().to_string().split_whitespace().collect::<String>());
+
     // Extract modal qualifiers (in modes)
     let in_modes = node
         .children()
@@ -1593,6 +1604,7 @@ fn lower_single_property_association(node: &SyntaxNode) -> Option<PropertyAssoci
         value,
         typed_value,
         is_append,
+        in_binding,
         applies_to,
         in_modes,
         modal_values,
@@ -3656,6 +3668,15 @@ mod modal_value_lowering_tests {
 
     fn modes(v: &ModalPropertyValueItem) -> Vec<&str> {
         v.in_modes.iter().map(Name::as_str).collect()
+    }
+
+    // rivet: verifies REQ-AADL-PROPERTY-DUPLICATE-001
+    #[test]
+    fn in_binding_lowers_to_its_classifier() {
+        let pa = lower_assoc("Stack_Size => 2 KByte in binding ( p . FAST );");
+        assert_eq!(pa.in_binding.as_deref(), Some("p.FAST"));
+        assert_eq!(pa.value, "2 KByte");
+        assert!(lower_assoc("Stack_Size => 2 KByte;").in_binding.is_none());
     }
 
     // rivet: verifies REQ-AADL-MODAL-PROPERTY-VALUES-001
