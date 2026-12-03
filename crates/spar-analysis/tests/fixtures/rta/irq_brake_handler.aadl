@@ -25,8 +25,6 @@ public
       Timing_Properties::Period         => 2 ms;
       Spar_Timing::ISR_Execution_Time   => 20 us .. 30 us;
       Spar_Timing::ISR_Priority         => 99;
-      Spar_Timing::Bottom_Half_Server   => reference (handler);
-      Deployment_Properties::Actual_Processor_Binding => (reference (cpu1));
   end brake_sensor;
 
   device implementation brake_sensor.impl
@@ -38,7 +36,6 @@ public
       Timing_Properties::Period            => 1 ms;
       Timing_Properties::Deadline          => 1 ms;
       Timing_Properties::Compute_Execution_Time => 50 us .. 200 us;
-      Deployment_Properties::Actual_Processor_Binding => (reference (cpu1));
   end brake_handler;
 
   thread implementation brake_handler.impl
@@ -60,6 +57,9 @@ public
       cpu1         : processor cpu.basic;
       wheel_sensor : device brake_sensor.impl;
       proc         : process brake_proc.impl;
+    properties
+      Deployment_Properties::Actual_Processor_Binding => (reference (cpu1)) applies to wheel_sensor, proc.handler;
+      Spar_Timing::Bottom_Half_Server => reference (proc.handler) applies to wheel_sensor;
   end BrakeSys.impl;
 
 end BrakeIrq;
