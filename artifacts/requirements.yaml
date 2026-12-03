@@ -235,7 +235,7 @@ artifacts:
       How many rules are actually enforced against the 50+ target is
       deliberately not asserted here — see REQ-GUARD-STATUS-VOCAB-001.
     status: approved
-    release: v0.50.0
+    release: v0.51.0
     tags: [analysis, legality]
 
   - id: REQ-ANALYSIS-008
@@ -2480,7 +2480,7 @@ artifacts:
       shared interface with aligned types; a type mismatch fails codegen.
       Tracks GitHub #282 (jess DD-009).
     status: proposed
-    release: v0.50.0
+    release: v0.51.0
     tags: [codegen, wit, wrpc, capability]
 
   - id: REQ-RELEASE-PUBLISH-001
@@ -5921,40 +5921,14 @@ artifacts:
   - id: REQ-CLAIM-LEDGER-001
     type: requirement
     title: The README's load-bearing claims shall be bound to evidence and gated
-    description: >
-      The repo spent v0.36.0 through v0.40.0 establishing that a claim nothing
-      checks will drift, then left its largest claim surface ungated. Measured
-      instances, all currently on main: COMPLIANCE.md calls spar-sysml2
-      "production-grade"; `docs/designs/track-f-sysml-kerml-engagement.md`
-      calls it "the most mature Rust SysML v2 parser" and "mature and tested";
-      the README carries a `SysML v2 — KerML` capability badge. All four are
-      contradicted by REQ-SYSML2-CONFORMANCE-001's measurements — the parser
-      rejects `public import`, a KerML core construct, so the specification's
-      own Annex A model fails on line 3.
-
-      Two neighbouring claims are falsifiable in the same direction. "replaces
-      the Eclipse/Java OSATE2 toolchain" is refuted by one screenshot while the
-      renderer drops 8 of 11 components (REQ-RENDER-COMPOUND-001), and "reaches
-      well past what OSATE, or a single-formalism SysML v2 tool, covers" is not
-      true of the SysML v2 half.
-
-      THE REQUIREMENT. Mark the load-bearing assertions in README.md and
-      COMPLIANCE.md — capability badges, maturity words, competitive claims,
-      and any stated count — in a claims ledger binding each to a re-derivable
-      predicate, and run the checker in CI beside the existing guards. The
-      distinction that keeps this writable: mark the ASSERTIONS, never the
-      narrative. Motivation, rationale and examples stay free.
-
-      IMPLEMENTED 2026-11-17 (TEST-CLAIM-LEDGER-001): claims.yaml and
-      tools/check_claims.py in the Format job. The contradicted claims above
-      are ledgered as CONTESTED, an exact two-sided count, rather than
-      reworded: rewording them is the maintainer's call (see NOT CLAIMED).
-
-      NOT CLAIMED: that a gated claim is a true claim. The gate proves the
-      stated evidence still holds, not that the evidence supports the wording.
-      A badge whose predicate passes can still overclaim, and choosing honest
-      wording stays a human judgement.
-    status: implemented
+    description: |-
+      The repo spent v0.36.0 through v0.40.0 establishing that a claim nothing checks will drift, then left its largest claim surface ungated. Measured instances, all currently on main: COMPLIANCE.md calls spar-sysml2 "production-grade"; `docs/designs/track-f-sysml-kerml-engagement.md` calls it "the most mature Rust SysML v2 parser" and "mature and tested"; the README carries a `SysML v2 — KerML` capability badge. All four are contradicted by REQ-SYSML2-CONFORMANCE-001's measurements — the parser rejects `public import`, a KerML core construct, so the specification's own Annex A model fails on line 3.
+      Two neighbouring claims are falsifiable in the same direction. "replaces the Eclipse/Java OSATE2 toolchain" is refuted by one screenshot while the renderer drops 8 of 11 components (REQ-RENDER-COMPOUND-001), and "reaches well past what OSATE, or a single-formalism SysML v2 tool, covers" is not true of the SysML v2 half.
+      THE REQUIREMENT. Mark the load-bearing assertions in README.md and COMPLIANCE.md — capability badges, maturity words, competitive claims, and any stated count — in a claims ledger binding each to a re-derivable predicate, and run the checker in CI beside the existing guards. The distinction that keeps this writable: mark the ASSERTIONS, never the narrative. Motivation, rationale and examples stay free.
+      IMPLEMENTED 2026-11-17 (TEST-CLAIM-LEDGER-001): claims.yaml and tools/check_claims.py in the Format job. The contradicted claims above are ledgered as CONTESTED, an exact two-sided count, rather than reworded: rewording them is the maintainer's call (see NOT CLAIMED).
+      NOT CLAIMED: that a gated claim is a true claim. The gate proves the stated evidence still holds, not that the evidence supports the wording. A badge whose predicate passes can still overclaim, and choosing honest wording stays a human judgement.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-CLAIM-LEDGER-001 [ OK ]; PR #631 (squash 3e5d4ae): merge_group CI 44227031410, Verification Gate 44227031419, Lean Proofs 44227031218 all success and PR #640 (squash fc613b4): merge_group CI 44646536284, Verification Gate 44646536162, Lean Proofs 44646536768 all success. Verified by TEST-CLAIM-LEDGER-001.
+    status: verified
     release: v0.50.0
     tags: [process, guardrail, claims, documentation]
 
@@ -7441,7 +7415,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-16T03:14:13Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-CI-MUTANTS-IN-DIFF-001
     type: requirement
@@ -7844,7 +7818,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:49Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-RELEASE-OPENVSX-001
     type: requirement
@@ -7908,7 +7882,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-13T00:00:00Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-DEPS-ROWAN-SYNC-001
     type: requirement
@@ -8023,7 +7997,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-26T00:40:00Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-CI-MUTANTS-WEEKLY-KILLRATE-001
     type: requirement
@@ -8056,17 +8030,18 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:50Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-VERIFY-GATE-SCOPE-001
     type: requirement
     title: The Verification Gate shall check every feature artifact that carries a verification step, and a PR body shall not be able to narrow it
-    status: implemented
+    status: verified
     description: |-
       Refs #358, #513. On main .github/workflows/verification-gate.yml:75 still sets DEFAULT='(and (= type "feature") (or (has-tag "v093") (has-tag "v0100")))', a frozen v0.9.3/v0.10.0 slice (20 of 245 features per #513), and line 76 lets a 'Verify-Filter:' line in the PR body replace it. Requirement: derive the default from every feature artifact with fields.steps (or the release being cut), add a MIN_MATCHED floor like the other guards, and allow an override only to widen the set. Oracle: the matched count equals the independently counted population of stepped features; a narrowing override is rejected.
       DECIDED 2026-11-07 by the maintainer (notice 20261106T003526-f517d2, option split): the required per-PR default is the stepped features whose requirement is in the release being cut (the version in Cargo.toml); a scheduled workflow runs all stepped features weekly and files a red run as an issue. Moved to v0.50.0 by DEC-RELEASE-V049-SCOPE-001.
       DECIDED 2026-11-18 by the maintainer (notice 20261117T184412-effaa3, option union): measured on 0.49.0, the release-scoped default alone selects 5 features against the frozen slice's 20, so the per-PR default is the union of the two (25), and no PR is checked against less than before. The weekly workflow runs all of them.
       IMPLEMENTED 2026-11-18: tools/verification_default_filter.py prints the union filter for Cargo.toml's version (the release half as explicit ids, since the gate's pinned rivet v0.7.0 has no `release` field in its filter language) and counts its matches from the YAML with PyYAML; the gate passes that count as --min-matched, so a rivet that drops part of the filter fails the gate. --must-cover keeps an override from narrowing it (#513).
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-VERIFY-GATE-DEFAULT-001 [ OK ]; PR #630 (squash ad7b6b2): merge_group CI 44183911538, Verification Gate 44183911568, Lean Proofs 44183911857 all success and PR #635 (squash 979c8de): merge_group CI 44369345043, Verification Gate 44369344348, Lean Proofs 44369344819 all success. Verified by TEST-VERIFY-GATE-DEFAULT-001.
     tags: [ci, verification, guardrail]
     links:
       - type: traces-to
@@ -8090,7 +8065,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:44:46Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-ANALYSIS-CONNECTION-BINDING-RESOLVE-001
     type: requirement
@@ -8186,7 +8161,7 @@ artifacts:
     title: The OSATE corpus shall be a required gate, and at least one spar analysis shall be compared with OSATE's own output
     status: proposed
     description: "Triaged from #572. Today the 548 vendored OSATE examples are parse-only and osate-corpus is not required; the 11 .aaxl2 instance goldens compare structure and 11 property values only and have no recorded generation run; no spar analysis result (RTA, latency, flow, EMV2) is compared with OSATE. Acceptance: (1) osate-corpus runs as a required check with a ratchet on spar-gaps.txt; (2) the instance goldens are regenerated by the headless OSATE 2.18 app in a recorded, re-runnable job, with the tool version and command stored next to the files; (3) at least one analysis (flow latency or EMV2 fault tree first) is compared with OSATE's output on the corpus models that support it, with a divergence ledger."
-    release: v0.50.0
+    release: v0.51.0
     tags: [ci, interop, oracle]
 
   - id: REQ-DBC-CYCLE-TIME-CONSUMED-001
@@ -8213,7 +8188,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-TRACE-HANDOFF-CHECK-001
     type: requirement
@@ -8228,7 +8203,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-TRACE-BUDGET-WCET-001
     type: requirement
@@ -8245,7 +8220,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-CODEGEN-WIT-CONN-MISMATCH-001
     type: requirement
@@ -8260,7 +8235,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-PROOF-TRUST-ESCAPE-LEDGER-001
     type: requirement
@@ -8275,7 +8250,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-CI-KANI-EXECUTED-001
     type: requirement
@@ -8290,7 +8265,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-PROOF-CHECK-REQUIRED-001
     type: requirement
@@ -8307,7 +8282,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-RELEASE-BUNDLE-001
     type: requirement
@@ -8322,7 +8297,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-RELEASE-BUNDLE-NEG-001
     type: requirement
@@ -8337,7 +8312,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-CI-GATE-INVENTORY-001
     type: requirement
@@ -8352,7 +8327,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-CI-GATE-WASI-001
     type: requirement
@@ -8367,29 +8342,15 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.50.0
+    release: v0.51.0
 
   - id: REQ-EMIT-ARCHITECTURE-V1-001
     type: requirement
     title: "spar emit --format architecture-v1 shall write warte's architecture.v1 document from an AADL instance"
-    status: implemented
-    description: >
-      Requested in #664. The document is warte's Architecture view, contract
-      schemas/architecture.v1.json in pulseengine/warte at
-      1f15e8094f6a35a81a773608ee320320c59ce9f0 (sha256 891cf274...a744b). It is
-      read from the root implementation's direct subcomponents and its own
-      connections through the PE_Arch property set: Kind "zone" makes a zone,
-      every other subcomponent a component, every connection a connection.
-      Ids are the AADL names lowercased with _ as -. A missing required
-      property, a value outside the schema's enums or a repeated id exits 1
-      naming the element. Evidence: crates/spar-cli/tests/emit_architecture_v1.rs
-      compares the #664 fixture's output with its expected document byte for
-      byte (generated_at fixed, version substituted), and the ci.yml job
-      "Architecture export conformance" checks the output against the pinned
-      schema (boon-cli 0.6.2) and the pinned warte 1.6.51 `arch check` (exit 0),
-      plus the negative control from #664, which the schema accepts and warte
-      rejects with exit 1. Not covered: nested subcomponents, zone_crossing
-      (warte derives it), and secret detection, which is warte's rule 8.
+    status: verified
+    description: |-
+      Requested in #664. The document is warte's Architecture view, contract schemas/architecture.v1.json in pulseengine/warte at 1f15e8094f6a35a81a773608ee320320c59ce9f0 (sha256 891cf274...a744b). It is read from the root implementation's direct subcomponents and its own connections through the PE_Arch property set: Kind "zone" makes a zone, every other subcomponent a component, every connection a connection. Ids are the AADL names lowercased with _ as -. A missing required property, a value outside the schema's enums or a repeated id exits 1 naming the element. Evidence: crates/spar-cli/tests/emit_architecture_v1.rs compares the #664 fixture's output with its expected document byte for byte (generated_at fixed, version substituted), and the ci.yml job "Architecture export conformance" checks the output against the pinned schema (boon-cli 0.6.2) and the pinned warte 1.6.51 `arch check` (exit 0), plus the negative control from #664, which the schema accepts and warte rejects with exit 1. Not covered: nested subcomponents, zone_crossing (warte derives it), and secret detection, which is warte's rule 8.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-EMIT-ARCHITECTURE-V1-001 [ OK ]; PR #667 (squash f5d826e): merge_group CI 45884304180, Verification Gate 45884304055, Lean Proofs 45884304048 all success. Verified by TEST-EMIT-ARCHITECTURE-V1-001.
     tags: [emit, warte, architecture, export]
     provenance:
       created-by: ai-assisted
@@ -8425,28 +8386,10 @@ artifacts:
   - id: REQ-EMIT-ZWINGER-PROFILE-001
     type: requirement
     title: "spar emit --format zwinger-profile shall write a zwinger profile's name and network section from the architecture model"
-    status: implemented
-    description: >
-      Seam pulseengine/zwinger#17: zwinger owns the Zwinger_Profile property
-      set and the profile schema, and spar generates the part of a profile the
-      model decides. For the session process named by --session, spar writes
-      `name` from Profile_Name (required) and the whole `network` section.
-      mode comes from Network_Mode, where `confined` is written `none`, and an
-      absent value also gives `none`. allow is the sorted, deduplicated Host of
-      every end-to-end connection leaving the session's `egress` feature, taken
-      from the destination or its nearest ancestor. allow_local_binding and
-      unix_sockets come from their properties, defaulting to false and
-      `confined`. The YAML is written with rivet-yaml (git, pulseengine/rivet
-      v0.43.3), the parser zwinger reads profiles with. Generation refuses,
-      with exit 1 naming the element, everything zwinger's Profile::validate
-      refuses about the network section: unfiltered with hosts, unfiltered
-      with local binding, and a Host that is empty or holds *, /, : or
-      whitespace. It also refuses an egress destination with no Host on it or
-      any ancestor, and a missing Profile_Name. Paths and mach_lookup stay
-      hand-written. Evidence: crates/spar-cli/tests/emit_zwinger_profile.rs
-      parses spar's output and zwinger's expected agent.yaml and devices.yaml
-      into a deny_unknown_fields copy of zwinger's Profile shape and asserts
-      that they are equal.
+    status: verified
+    description: |-
+      Seam pulseengine/zwinger#17: zwinger owns the Zwinger_Profile property set and the profile schema, and spar generates the part of a profile the model decides. For the session process named by --session, spar writes `name` from Profile_Name (required) and the whole `network` section. mode comes from Network_Mode, where `confined` is written `none`, and an absent value also gives `none`. allow is the sorted, deduplicated Host of every end-to-end connection leaving the session's `egress` feature, taken from the destination or its nearest ancestor. allow_local_binding and unix_sockets come from their properties, defaulting to false and `confined`. The YAML is written with rivet-yaml (git, pulseengine/rivet v0.43.3), the parser zwinger reads profiles with. Generation refuses, with exit 1 naming the element, everything zwinger's Profile::validate refuses about the network section: unfiltered with hosts, unfiltered with local binding, and a Host that is empty or holds *, /, : or whitespace. It also refuses an egress destination with no Host on it or any ancestor, and a missing Profile_Name. Paths and mach_lookup stay hand-written. Evidence: crates/spar-cli/tests/emit_zwinger_profile.rs parses spar's output and zwinger's expected agent.yaml and devices.yaml into a deny_unknown_fields copy of zwinger's Profile shape and asserts that they are equal.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-EMIT-ZWINGER-PROFILE-001 [ OK ]; PR #677 (squash c46ea25): merge_group CI 45981243575, Verification Gate 45981243676, Lean Proofs 45981243579 all success. Verified by TEST-EMIT-ZWINGER-PROFILE-001.
     tags: [emit, zwinger, yaml, export]
     provenance:
       created-by: ai-assisted
@@ -8457,24 +8400,10 @@ artifacts:
   - id: REQ-WASM-COMPONENT-HEADLESS-001
     type: requirement
     title: "The spar-wasm component shall run headless under wasmtime and report the same diagnostics as native spar analyze for the analyses it runs"
-    status: implemented
-    description: >
-      spar-wasm ships every release as a wasm32-wasip2 component, and rivet's
-      dashboard runs it transpiled in a browser, but nothing ran the component
-      itself, so a build that analysed differently on wasm32 would have
-      shipped. CI now builds the component as release.yml does and calls its
-      `analyze` export under wasmtime 41.0.0 (pinned by sha256) for every
-      system implementation in the accepted first-party models. Each file is
-      analysed alone. The diagnostics, as (severity, analysis, path, message)
-      multisets, must equal native `spar analyze --format json` restricted to
-      the analyses the component registers. That set is read from
-      spar_wasm::component_runner(), the runner the export uses, not copied
-      into the test. A root both sides refuse to instantiate counts as
-      agreement and is listed. A planted model with an `in` to `in` sibling
-      connection must produce a direction_rules error through the component.
-      Not covered: the solver-backed analyses, which the component does not
-      build, and kiln (a meld-fused kiln run is the planned advisory
-      follow-up).
+    status: verified
+    description: |-
+      spar-wasm ships every release as a wasm32-wasip2 component, and rivet's dashboard runs it transpiled in a browser, but nothing ran the component itself, so a build that analysed differently on wasm32 would have shipped. CI now builds the component as release.yml does and calls its `analyze` export under wasmtime 41.0.0 (pinned by sha256) for every system implementation in the accepted first-party models. Each file is analysed alone. The diagnostics, as (severity, analysis, path, message) multisets, must equal native `spar analyze --format json` restricted to the analyses the component registers. That set is read from spar_wasm::component_runner(), the runner the export uses, not copied into the test. A root both sides refuse to instantiate counts as agreement and is listed. A planted model with an `in` to `in` sibling connection must produce a direction_rules error through the component. Not covered: the solver-backed analyses, which the component does not build, and kiln (a meld-fused kiln run is the planned advisory follow-up).
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-WASM-COMPONENT-HEADLESS-001 [ OK ]; PR #678 (squash 1ca9f71): merge_group CI 46032939314, Verification Gate 46032939259, Lean Proofs 46032939205 all success. Verified by TEST-WASM-COMPONENT-HEADLESS-001.
     tags: [wasm, component, wasmtime, oracle]
     provenance:
       created-by: ai-assisted
@@ -8485,22 +8414,10 @@ artifacts:
   - id: REQ-ANALYZE-DIAGNOSTIC-DATA-001
     type: requirement
     title: "spar analyze --format json shall carry structured data on emv2_propagation chain, WcttBound and mode transition diagnostics"
-    status: implemented
-    description: >
-      Gates that need a number or a name from a diagnostic had to match the
-      English message, so a reworded message could turn a negative check
-      vacuously green (#674, pulseengine/zwinger architecture/check.sh). Each
-      AnalysisDiagnostic now has an optional `data` object, omitted from JSON
-      when empty, so existing output is unchanged. emv2_propagation chain
-      diagnostics carry error_type, origin, downstream (dotted instance paths)
-      and chain_length. The wctt WcttBound diagnostic carries stream (the
-      connection's instance path), source and destination (the end stations'
-      instance paths), bound_ps and hops (the hops that contributed). mode_reachability dead-transition
-      and mode_check transition diagnostics carry component, transition,
-      source, destination and trigger (null for an undeclared endpoint).
-      `message` is kept. Not covered: the spar-wasm WIT record and SARIF
-      output, which do not carry `data` yet, and the JSON contract document
-      (#673).
+    status: verified
+    description: |-
+      Gates that need a number or a name from a diagnostic had to match the English message, so a reworded message could turn a negative check vacuously green (#674, pulseengine/zwinger architecture/check.sh). Each AnalysisDiagnostic now has an optional `data` object, omitted from JSON when empty, so existing output is unchanged. emv2_propagation chain diagnostics carry error_type, origin, downstream (dotted instance paths) and chain_length. The wctt WcttBound diagnostic carries stream (the connection's instance path), source and destination (the end stations' instance paths), bound_ps and hops (the hops that contributed). mode_reachability dead-transition and mode_check transition diagnostics carry component, transition, source, destination and trigger (null for an undeclared endpoint). `message` is kept. Not covered: the spar-wasm WIT record and SARIF output, which do not carry `data` yet, and the JSON contract document (#673).
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-ANALYZE-DIAGNOSTIC-DATA-001 [ OK ]; PR #683 (squash 1cce2c6): merge_group CI 46161351477, Verification Gate 46161351516, Lean Proofs 46161351471 all success. Verified by TEST-ANALYZE-DIAGNOSTIC-DATA-001.
     tags: [analyze, json, diagnostics, gates]
     provenance:
       created-by: ai-assisted
@@ -8511,18 +8428,10 @@ artifacts:
   - id: REQ-JSON-SCHEMA-VERSION-001
     type: requirement
     title: "spar instance and analyze JSON shall carry schema_version and follow a versioned contract"
-    status: implemented
-    description: >
-      Other tools read `spar instance --format json` and `spar analyze
-      --format json`, but neither carried a version, so a shape change (the
-      typed property values of v0.49.0, #563) reached consumers silently
-      (#673). All three outputs (instance, instance --analyze, analyze) now
-      start with `schema_version: 1`, once at the top level.
-      docs/contracts/spar-instance-json-v1.md lists the keys of instance
-      nodes, features, connections and analysis diagnostics, which are always
-      present and which optional. Removing or renaming a key or changing a
-      value's type raises the version. Adding a key does not. Not covered:
-      `packages` in analyze output, which follows spar's internals.
+    status: verified
+    description: |-
+      Other tools read `spar instance --format json` and `spar analyze --format json`, but neither carried a version, so a shape change (the typed property values of v0.49.0, #563) reached consumers silently (#673). All three outputs (instance, instance --analyze, analyze) now start with `schema_version: 1`, once at the top level. docs/contracts/spar-instance-json-v1.md lists the keys of instance nodes, features, connections and analysis diagnostics, which are always present and which optional. Removing or renaming a key or changing a value's type raises the version. Adding a key does not. Not covered: `packages` in analyze output, which follows spar's internals.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-JSON-SCHEMA-VERSION-001 [ OK ]; PR #685 (squash 2f25bd9): merge_group CI 46178729290, Verification Gate 46178729113, Lean Proofs 46178729094 all success. Verified by TEST-JSON-SCHEMA-VERSION-001.
     tags: [json, contract, instance, analyze]
     provenance:
       created-by: ai-assisted
@@ -8533,43 +8442,10 @@ artifacts:
   - id: REQ-AADL-PROPERTY-DUPLICATE-001
     type: requirement
     title: "Two non-append associations of the same property on one element shall give a PROP-DUPLICATE warning"
-    status: implemented
-    description: >
-      property_rules claimed PROP-DUPLICATE (AS5506 §11) but read the
-      instance PropertyMap, where a later non-append association has already
-      replaced the earlier one, so the check could never fire and was removed
-      in #683 (#684). The check now runs on the ItemTree, where both
-      associations are still present:
-      property_rules::check_duplicate_associations, called by spar analyze,
-      spar verify and spar diff next to the other ItemTree checks. It visits
-      the associations of every component type and implementation, feature,
-      flow spec, subcomponent, connection, flow implementation and end-to-end
-      flow. Two associations are duplicates when both are non-append and they
-      share property set, property name, applies-to path, in-binding
-      classifier and mode set, compared case-insensitively with whitespace
-      ignored; one WARNING per duplicated key, naming the property, the
-      applies-to target and the element. To tell bindings apart the ItemTree
-      now records the `in binding (...)` classifier
-      (PropertyAssociationItem::in_binding); before it was dropped, and the
-      OSATE example PropertyViewerExamples/Page_220.aadl
-      (Compute_Execution_Time in two bindings) was a false positive. CORPUS
-      (2094 tracked .aadl files): 10 warnings in 5 files, each read by hand
-      as a real repeat - SmaccmPhase2 IVORY.aadl (Period and
-      Dispatch_Protocol twice on userInputTask and blinkTask, Period 200 ms
-      then 50 ms) and SmaccmPhaseIII/IIIV2 can_node.aadl and uart.aadl
-      (SMACCM_SYS::Sends_Events_To twice on a port). MUTANTS: the first cut
-      read the binding by slicing the clause text between its parentheses;
-      CI's in-diff run (job 143631757166) found 2 survivors in that slice's
-      `l < r` guard, which parser output can never make false, and a local
-      run had hidden them behind timeouts. The binding is now the text of
-      the clause's CLASSIFIER_REF node, with no guard; cargo-mutants 27.1.0
-      --in-diff on lower.rs: 4 mutants, 3 caught, 1 unviable, 0 missed.
-      in_binding_lowers_to_its_classifier (spar-hir-def) pins the lowered
-      value. NOT CLAIMED: an
-      unqualified name and its set-qualified form (Period,
-      Timing_Properties::Period) are not compared, which needs name
-      resolution; associations inherited through extends are not compared
-      with local ones.
+    status: verified
+    description: |-
+      property_rules claimed PROP-DUPLICATE (AS5506 §11) but read the instance PropertyMap, where a later non-append association has already replaced the earlier one, so the check could never fire and was removed in #683 (#684). The check now runs on the ItemTree, where both associations are still present: property_rules::check_duplicate_associations, called by spar analyze, spar verify and spar diff next to the other ItemTree checks. It visits the associations of every component type and implementation, feature, flow spec, subcomponent, connection, flow implementation and end-to-end flow. Two associations are duplicates when both are non-append and they share property set, property name, applies-to path, in-binding classifier and mode set, compared case-insensitively with whitespace ignored; one WARNING per duplicated key, naming the property, the applies-to target and the element. To tell bindings apart the ItemTree now records the `in binding (...)` classifier (PropertyAssociationItem::in_binding); before it was dropped, and the OSATE example PropertyViewerExamples/Page_220.aadl (Compute_Execution_Time in two bindings) was a false positive. CORPUS (2094 tracked .aadl files): 10 warnings in 5 files, each read by hand as a real repeat - SmaccmPhase2 IVORY.aadl (Period and Dispatch_Protocol twice on userInputTask and blinkTask, Period 200 ms then 50 ms) and SmaccmPhaseIII/IIIV2 can_node.aadl and uart.aadl (SMACCM_SYS::Sends_Events_To twice on a port). MUTANTS: the first cut read the binding by slicing the clause text between its parentheses; CI's in-diff run (job 143631757166) found 2 survivors in that slice's `l < r` guard, which parser output can never make false, and a local run had hidden them behind timeouts. The binding is now the text of the clause's CLASSIFIER_REF node, with no guard; cargo-mutants 27.1.0 --in-diff on lower.rs: 4 mutants, 3 caught, 1 unviable, 0 missed. in_binding_lowers_to_its_classifier (spar-hir-def) pins the lowered value. NOT CLAIMED: an unqualified name and its set-qualified form (Period, Timing_Properties::Period) are not compared, which needs name resolution; associations inherited through extends are not compared with local ones.
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697 (549d7a3, Cargo.toml 0.50.0) ran TEST-AADL-PROPERTY-DUPLICATE-001 [ OK ]; PR #694 (squash 373aa15): merge_group CI 47038775557, Verification Gate 47038775536, Lean Proofs 47038775656 all success. Verified by TEST-AADL-PROPERTY-DUPLICATE-001.
     tags: [aadl, properties, analysis, legality, bug]
     provenance:
       created-by: ai-assisted
