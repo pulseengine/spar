@@ -31,7 +31,7 @@ jobs:
     # (runner9 at the moment).  The default `[self-hosted, linux, x64]`
     # set will hit runners without working rootless-podman userns setup
     # (newuidmap EPERM) — confirmed on runner8 on 2026-05-23.
-    runs-on: [self-hosted, linux, x64, podman]
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","podman"]') || 'ubuntu-24.04' }}
 
     # Resolving flake inputs is a network operation with no internal
     # watchdog; without a bound it inherits GitHub's 6-hour default and a
