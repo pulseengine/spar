@@ -1446,3 +1446,28 @@ jobs:
           "$PY39" -c 'import sys; assert sys.version_info[:2] == (3, 9), sys.version'
           "$PY39" tools/check_py_floor.py --self-test
           git ls-files -z '*.py' | xargs -0 -r "$PY39" tools/check_py_floor.py
+
+  # ── VS Code extension compile (#700) ──────────────────────────────────
+  # The release's build-vsix job runs `npm install && npm run compile`; until
+  # this job, nothing before a tag did. Dependabot's TypeScript 7 /
+  # @types/node 26 bumps merged green and broke every VSIX build of the
+  # v0.50.0 Release run 47142439106 (29 TS errors, fixed in #699).
+  # Same node version and command as release.yml, plus the production
+  # esbuild bundle `vscode:prepublish` runs. GitHub-hosted: it needs no Rust
+  # toolchain and takes no self-hosted capacity.
+  vscode-extension:
+    name: VS Code extension compiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: vscode-spar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      - name: npm install && npm run compile (release.yml build-vsix's command)
+        run: npm install && npm run compile
+      - name: Production bundle (vscode:prepublish)
+        run: npm run esbuild -- --production
