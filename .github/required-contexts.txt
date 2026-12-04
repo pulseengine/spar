@@ -43,6 +43,7 @@ Script portability (shellcheck + Python 3.9 floor)
 Security Audit (RustSec)
 Supply Chain (cargo-vet)
 Test
+VS Code extension compiles
 Verification Gate (rivet-driven)
 Wasm component oracle
 gate-probe
