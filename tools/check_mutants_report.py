@@ -385,6 +385,40 @@ def _is_mutable_source(path: str) -> bool:
     return parts[-1] not in ("tests.rs", "build.rs")
 
 
+def _outside_root_workspace(path: str, root: str = ".") -> bool:
+    """True when the nearest Cargo.toml above `path` (below the repo root)
+    declares its own `[workspace]`: codegen-exec-oracle, codegen-kiln-oracle
+    and fuzz do. `cargo mutants` runs at the root workspace and can never
+    select a mutant in such a crate, so counting its lines as "must select
+    something" fails every change to it with ZERO selected (#703). A crate
+    whose Cargo.toml has no `[workspace]` is a member and stays counted; a
+    file with no crate Cargo.toml above it stays counted."""
+    d = os.path.dirname(path)
+    while d:
+        manifest = os.path.join(root, d, "Cargo.toml")
+        if os.path.isfile(manifest):
+            try:
+                with open(manifest, "r", encoding="utf-8", errors="replace") as fh:
+                    return any(l.strip() == "[workspace]" for l in fh)
+            except OSError:
+                return False
+        d = os.path.dirname(d)
+    return False
+
+
+def outside_workspace_files(diff_text: str, root: str = ".") -> list[str]:
+    """Mutable-looking source files in the diff that live in a crate with its
+    own workspace, which a root-level `cargo mutants` cannot reach."""
+    out = []
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            t = line[4:].strip()
+            t = t[2:] if t.startswith("b/") else t
+            if t != "/dev/null" and _is_mutable_source(t) and _outside_root_workspace(t, root):
+                out.append(t)
+    return out
+
+
 _CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]\s*$")
 _MOD_OPEN = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{\s*$")
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -447,7 +481,7 @@ def diff_mutable_lines(diff_text: str, root: str = ".") -> dict[str, int]:
                 current = None
                 continue
             current = target[2:] if target.startswith("b/") else target
-            if not _is_mutable_source(current):
+            if not _is_mutable_source(current) or _outside_root_workspace(current, root):
                 current = None
                 continue
             try:
@@ -502,6 +536,15 @@ def check_in_diff(output_dir: str, diff_path: str, out=None, root: str = ".") ->
     n_lines = sum(mutable.values())
     rdir = report_dir(output_dir)
 
+    skipped = outside_workspace_files(diff_text, root)
+    if skipped:
+        print(
+            f"Not counted: {len(skipped)} changed source file(s) in a crate with its own "
+            f"[workspace], which a root-level `cargo mutants` cannot select: "
+            + ", ".join(skipped) + ". The mutation gate does NOT cover them; their own "
+            f"oracle job does.",
+            file=out,
+        )
     if not os.path.isdir(rdir) and n_lines == 0:
         print(
             "No mutable source line in the diff (no non-test Rust under a crate's "
@@ -1198,6 +1241,20 @@ def self_test() -> int:
           TEST_DIFF, no_report, "nothing to mutate")
     dcase("in-diff: a removal-only diff with no report is labelled, not scored", 0,
           DELETE_ONLY, no_report, "nothing to mutate")
+    OWN_WS = ("diff --git a/oracle/src/main.rs b/oracle/src/main.rs\n"
+              "--- a/oracle/src/main.rs\n+++ b/oracle/src/main.rs\n"
+              "@@ -1,2 +1,3 @@\n fn f() {\n+    let y = 1;\n }\n")
+    OWN_WS_SRC = "fn f() {\n    let y = 1;\n}\n"
+    dcase("in-diff: source in a crate with its own [workspace] is named, not scored", 0,
+          OWN_WS, no_report, "cannot select: oracle/src/main.rs",
+          files={"oracle/Cargo.toml": "[package]\nname = \"o\"\n\n[workspace]\n",
+                 "oracle/src/main.rs": OWN_WS_SRC})
+    # The control: the SAME diff in a crate WITHOUT `[workspace]` is a member,
+    # so zero selected over it must still fail.
+    dcase("in-diff: the same source in a member crate, ZERO selected, still fails", 1,
+          OWN_WS, no_report, "selected ZERO mutants",
+          files={"oracle/Cargo.toml": "[package]\nname = \"o\"\n",
+                 "oracle/src/main.rs": OWN_WS_SRC})
     dcase("in-diff: a comment-only diff with no report is labelled, not scored", 0,
           COMMENT_ONLY, no_report, "nothing to mutate")
     dcase("in-diff: code with a trailing comment, ZERO selected, still fails", 1,
