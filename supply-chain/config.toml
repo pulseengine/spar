@@ -589,7 +589,7 @@ version = "1.0.228"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
-version = "1.0.149"
+version = "1.0.157"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_repr]]
