@@ -387,6 +387,27 @@ impl Analysis for Arinc653SupplyRtaAnalysis {
                 // lower-priority poll segment. B_i = max_{lp} C_j^seg.
                 let blocking = tasks[i + 1..].iter().map(|t| t.segment).max().unwrap_or(0);
 
+                // #732: the analysis examines one job; with D > T a later
+                // job of the same thread can miss. Refuse rather than
+                // report a bound. The task stays in `tasks`, so lower-
+                // priority tasks still count its interference.
+                if task.deadline > task.period {
+                    diags.push(AnalysisDiagnostic {
+                        severity: Severity::Error,
+                        message: format!(
+                            "inner thread '{}' under partition '{}' has Deadline {} > \
+                             Period {}: supply-derived response-time analysis covers \
+                             Deadline <= Period only (a later job of the same thread \
+                             can miss); set Deadline <= Period (ARINC-SUPPLY-RTA)",
+                            task.name, vp_name, task.deadline, task.period,
+                        ),
+                        path: component_path(instance, task.comp_idx),
+                        analysis: self.name().to_string(),
+                        data: None,
+                    });
+                    continue;
+                }
+
                 let outcome = analyze_task(
                     period_pi,
                     budget_theta,
@@ -861,6 +882,54 @@ mod tests {
                 .any(|d| d.message.contains("response time")),
             "RtaAnalysis must be silent on partition-bound threads, got: {rta_diags:#?}"
         );
+    }
+
+    #[test]
+    fn integration_deadline_greater_than_period_is_refused() {
+        // #732: the golden model with t1 (highest priority, T = 5000 µs)
+        // given Deadline 6000 µs. t1 is refused with an Error; t2 and t3
+        // keep their golden bounds, which count t1's interference. Had t1
+        // been dropped from the set, t2 would read 1550 µs (no hp,
+        // B = 100), not 1570.
+        let mut inst = golden_instance();
+        let t1 = inst
+            .all_components()
+            .find(|(_, c)| c.name.as_str() == "t1")
+            .map(|(i, _)| i)
+            .expect("t1");
+        inst.property_maps
+            .entry(t1)
+            .or_default()
+            .add(PropertyValue {
+                name: PropertyRef {
+                    property_set: Some(Name::new("Timing_Properties")),
+                    property_name: Name::new("Deadline"),
+                },
+                value: "6000 us".to_string(),
+                typed_expr: None,
+                is_append: false,
+            });
+        let diags = Arinc653SupplyRtaAnalysis.analyze(&inst);
+        assert_eq!(diags.len(), 3, "{diags:#?}");
+        let find = |name: &str| {
+            diags
+                .iter()
+                .find(|d| d.message.contains(&format!("'{name}'")))
+                .unwrap_or_else(|| panic!("no diagnostic for {name}: {diags:#?}"))
+        };
+        let t1d = find("t1");
+        assert_eq!(t1d.severity, Severity::Error, "{t1d:#?}");
+        assert!(
+            t1d.message
+                .contains(&format!("Deadline {} > Period {}", 6000 * US, 5000 * US)),
+            "{t1d:#?}"
+        );
+        assert!(!t1d.message.contains("response time"), "{t1d:#?}");
+        for name in ["t2", "t3"] {
+            let d = find(name);
+            assert_eq!(d.severity, Severity::Info, "{d:#?}");
+            assert!(d.message.contains(&format!("{}", 1570 * US)), "{d:#?}");
+        }
     }
 
     #[test]
