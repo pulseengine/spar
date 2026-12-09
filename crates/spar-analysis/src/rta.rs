@@ -477,6 +477,35 @@ impl RtaAnalysis {
 
                 let thread_path = component_path(instance, thread.comp_idx);
 
+                // #732: the recurrence examines the first job of the
+                // level-i busy period only. That is exact while R <= T
+                // (with own jitter folded into R, the next job cannot be
+                // released inside the busy period), and R <= D <= T
+                // guarantees it. With D > T a converged R in (T, D] can
+                // hide a later job that misses (Lehoczky 1990), so the
+                // thread is refused instead of reported. It stays in
+                // `threads`, so lower-priority threads still count its
+                // interference.
+                if thread.deadline_ps > thread.period_ps {
+                    diags.push(AnalysisDiagnostic {
+                        severity: Severity::Error,
+                        message: format!(
+                            "thread '{}' on processor '{}' has Deadline {} > Period {}: \
+                             response-time analysis covers Deadline <= Period only \
+                             (a later job of the same thread can miss); set \
+                             Deadline <= Period",
+                            thread.name,
+                            proc_name,
+                            format_time(thread.deadline_ps),
+                            format_time(thread.period_ps),
+                        ),
+                        path: thread_path,
+                        analysis: self.name().to_string(),
+                        data: None,
+                    });
+                    continue;
+                }
+
                 // ── BlockingInflated (Info) — emitted before RTA so
                 // it appears in deterministic order for the thread. ─
                 if thread.locking_protocol.is_some() && thread.blocking_ps > 0 {
@@ -1100,6 +1129,121 @@ mod tests {
         assert_eq!(dispatch_order(None, 10, None, 100), Less);
         assert_eq!(dispatch_order(None, 100, None, 10), Greater);
         assert_eq!(dispatch_order(None, 10, None, 10), Equal);
+    }
+
+    // ── #732: Deadline > Period is refused, not reported ────────────
+    #[test]
+    fn deadline_greater_than_period_is_refused() {
+        // The #732 reproduction. hi: T=8, C=3, D=8, Priority 10.
+        // lo: T=5, C=3, D=6, Priority 1. The single-job recurrence gives
+        // R_lo = 6 <= 6, but lo's second job (released at 5) finishes at
+        // 12 and misses its deadline 11. Before #732 spar reported
+        // "response time 6.00 ms <= deadline 6.00 ms".
+        let (mut b, root, proc) = make_base();
+        let hi = b.add_component("hi", ComponentCategory::Thread, Some(proc));
+        let lo = b.add_component("lo", ComponentCategory::Thread, Some(proc));
+        b.set_children(
+            root,
+            vec![
+                ComponentInstanceIdx::from_raw(la_arena::RawIdx::from_u32(1)),
+                proc,
+            ],
+        );
+        b.set_children(proc, vec![hi, lo]);
+        bind_thread(&mut b, hi, "8 ms", "3 ms", Some("8 ms"));
+        b.set_property(hi, "Deployment_Properties", "Priority", "10");
+        bind_thread(&mut b, lo, "5 ms", "3 ms", Some("6 ms"));
+        b.set_property(lo, "Deployment_Properties", "Priority", "1");
+
+        let diags = RtaAnalysis.analyze(&b.build(root));
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{diags:#?}");
+        assert!(
+            errors[0].message.contains("thread 'lo'")
+                && errors[0]
+                    .message
+                    .contains("Deadline 6.00 ms > Period 5.00 ms"),
+            "{diags:#?}"
+        );
+        assert!(
+            !diags
+                .iter()
+                .any(|d| d.message.contains("thread 'lo'") && d.message.contains("response time")),
+            "no response time may be reported for lo: {diags:#?}"
+        );
+        // hi (D = T) is still analysed: R_hi = 3 ms.
+        assert!(
+            diags.iter().any(|d| d.severity == Severity::Info
+                && d.message.contains("thread 'hi'")
+                && d.message.contains("response time 3.00 ms")),
+            "{diags:#?}"
+        );
+    }
+
+    #[test]
+    fn refused_thread_still_interferes_with_lower_priority() {
+        // hi has D > T and is refused, but its jobs still run: lo must
+        // count them. lo: C=3, hp = (T=5, C=3). R = 3 → 6 → 9 → 9.
+        // Dropping hi from the set would give R_lo = 3 ms.
+        let (mut b, root, proc) = make_base();
+        let hi = b.add_component("hi", ComponentCategory::Thread, Some(proc));
+        let lo = b.add_component("lo", ComponentCategory::Thread, Some(proc));
+        b.set_children(
+            root,
+            vec![
+                ComponentInstanceIdx::from_raw(la_arena::RawIdx::from_u32(1)),
+                proc,
+            ],
+        );
+        b.set_children(proc, vec![hi, lo]);
+        bind_thread(&mut b, hi, "5 ms", "3 ms", Some("6 ms"));
+        b.set_property(hi, "Deployment_Properties", "Priority", "10");
+        bind_thread(&mut b, lo, "20 ms", "3 ms", Some("20 ms"));
+        b.set_property(lo, "Deployment_Properties", "Priority", "1");
+
+        let diags = RtaAnalysis.analyze(&b.build(root));
+        assert!(
+            diags.iter().any(|d| d.severity == Severity::Error
+                && d.message.contains("thread 'hi'")
+                && d.message.contains("Deadline 6.00 ms > Period 5.00 ms")),
+            "{diags:#?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.severity == Severity::Info
+                && d.message.contains("thread 'lo'")
+                && d.message.contains("response time 9.00 ms")),
+            "{diags:#?}"
+        );
+    }
+
+    #[test]
+    fn deadline_equal_to_period_is_not_refused() {
+        // The boundary: D = T is inside the single-job case.
+        let (mut b, root, proc) = make_base();
+        let t1 = b.add_component("t1", ComponentCategory::Thread, Some(proc));
+        b.set_children(
+            root,
+            vec![
+                ComponentInstanceIdx::from_raw(la_arena::RawIdx::from_u32(1)),
+                proc,
+            ],
+        );
+        b.set_children(proc, vec![t1]);
+        bind_thread(&mut b, t1, "5 ms", "3 ms", Some("5 ms"));
+        let diags = RtaAnalysis.analyze(&b.build(root));
+        assert!(
+            !diags.iter().any(|d| d.message.contains("> Period")),
+            "{diags:#?}"
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("response time 3.00 ms")),
+            "{diags:#?}"
+        );
     }
 
     // ── Test 7: Boundary deadline ───────────────────────────────────
