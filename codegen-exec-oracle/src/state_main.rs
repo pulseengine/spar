@@ -121,10 +121,14 @@ fn main() -> Result<()> {
     // 4. Instantiate ONCE and run both proofs on the same live instance.
     let engine = Engine::default();
     let component = Component::from_file(&engine, &wasm)
+        .map_err(anyhow::Error::from)
         .with_context(|| format!("wasmtime could not load {wasm:?}"))?;
     let mut linker: Linker<HostState> = Linker::new(&engine);
-    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).context("add wasi to linker")?;
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
+        .map_err(anyhow::Error::from)
+        .context("add wasi to linker")?;
     PWorld::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s: &mut HostState| s)
+        .map_err(anyhow::Error::from)
         .context("add p-ports to linker")?;
 
     let mut store = Store::new(
@@ -138,13 +142,21 @@ fn main() -> Result<()> {
             sink_out_recv: 0, // sentinel != 42
         },
     );
-    let world = PWorld::instantiate(&mut store, &component, &linker).context("instantiate")?;
+    let world = PWorld::instantiate(&mut store, &component, &linker)
+        .map_err(anyhow::Error::from)
+        .context("instantiate")?;
 
     // --- Proof 1: persistence. Two dispatches on the same instance, 5 then 7. ---
     store.data_mut().acc_in_val = 5;
-    world.call_a_compute(&mut store).context("a-compute #1")?;
+    world
+        .call_a_compute(&mut store)
+        .map_err(anyhow::Error::from)
+        .context("a-compute #1")?;
     store.data_mut().acc_in_val = 7;
-    world.call_a_compute(&mut store).context("a-compute #2")?;
+    world
+        .call_a_compute(&mut store)
+        .map_err(anyhow::Error::from)
+        .context("a-compute #2")?;
     let acc = store.data().acc_out_recv;
     if acc != 12 {
         bail!(
@@ -155,8 +167,14 @@ fn main() -> Result<()> {
 
     // --- Proof 2: inter-thread. Producer -> buffer -> Consumer, separate dispatches. ---
     store.data_mut().src_in_val = 42;
-    world.call_pr_compute(&mut store).context("pr-compute")?;
-    world.call_cn_compute(&mut store).context("cn-compute")?;
+    world
+        .call_pr_compute(&mut store)
+        .map_err(anyhow::Error::from)
+        .context("pr-compute")?;
+    world
+        .call_cn_compute(&mut store)
+        .map_err(anyhow::Error::from)
+        .context("cn-compute")?;
     let sink = store.data().sink_out_recv;
     if sink != 42 {
         bail!(

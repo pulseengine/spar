@@ -14,7 +14,7 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
-# default-features = false + wasmtime 36's full default set MINUS `cache`
+# default-features = false + wasmtime 51's full default set MINUS `cache`
 # and `profiling`.
 # `cache` (on-disk compiled-module cache) pulls wasmtime-internal-cache ->
 # zstd 0.13 / zstd-safe 7 / zstd-sys 2.0, which carry RUSTSEC-2026-0391,
@@ -24,9 +24,12 @@ anyhow = "1"
 # (RUSTSEC-2025-0057, unmaintained); this oracle never sets a
 # ProfilingStrategy.
 # Keep this list in sync with wasmtime's `default` on every wasmtime bump.
-wasmtime = { version = "36", default-features = false, features = [
+wasmtime = { version = "51.0.1", default-features = false, features = [
+    "anyhow",
     "async",
+    "backtrace",
     "gc",
+    "gc-copying",
     "gc-drc",
     "gc-null",
     "wat",
@@ -39,11 +42,15 @@ wasmtime = { version = "36", default-features = false, features = [
     "debug-builtins",
     "runtime",
     "component-model",
+    "component-model-async",
     "threads",
     "stack-switching",
     "std",
+    "debug",
+    "compile-time-builtins",
+    "wit-parser",
 ] }
-wasmtime-wasi = "36"
+wasmtime-wasi = "51.0.1"
 
 spar-codegen = { path = "../crates/spar-codegen" }
 spar-hir-def = { path = "../crates/spar-hir-def" }

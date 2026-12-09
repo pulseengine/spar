@@ -132,11 +132,15 @@ fn main() -> Result<()> {
     // 4. Instantiate under wasmtime and prove the round-trip.
     let engine = Engine::default();
     let component = Component::from_file(&engine, &wasm)
+        .map_err(anyhow::Error::from)
         .with_context(|| format!("wasmtime could not load {wasm:?}"))?;
 
     let mut linker: Linker<HostState> = Linker::new(&engine);
-    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).context("add wasi to linker")?;
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
+        .map_err(anyhow::Error::from)
+        .context("add wasi to linker")?;
     PWorld::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s: &mut HostState| s)
+        .map_err(anyhow::Error::from)
         .context("add p-ports to linker")?;
 
     let mut store = Store::new(
@@ -150,8 +154,13 @@ fn main() -> Result<()> {
         },
     );
 
-    let world = PWorld::instantiate(&mut store, &component, &linker).context("instantiate")?;
-    world.call_e_compute(&mut store).context("call e-compute")?;
+    let world = PWorld::instantiate(&mut store, &component, &linker)
+        .map_err(anyhow::Error::from)
+        .context("instantiate")?;
+    world
+        .call_e_compute(&mut store)
+        .map_err(anyhow::Error::from)
+        .context("call e-compute")?;
 
     // The echo copies In -> Out; the marshalling glue is what carried the bytes
     // across the ABI in both directions. Assert EXACT equality against the inputs.
