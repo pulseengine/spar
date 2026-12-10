@@ -516,7 +516,9 @@ artifacts:
   # Per ISO 26262-6 Table 10 row 1e ("performance test", HR at ASIL D):
   # criterion benchmarks guard against silent runtime regressions in the
   # scheduling solver and codegen emit path. CI runs `cargo bench --no-run`
-  # on every PR (bench-smoke job in .github/workflows/ci.yml). A nightly
+  # in the merge queue and on push to main (bench-smoke job in
+  # .github/workflows/ci.yml; skipped on pull_request since 2026-12-10,
+  # rust-cpu-capacity). A nightly
   # job (.github/workflows/bench-nightly.yml) runs the full bench and
   # archives target/criterion/ as a build artifact for baseline tracking.
 

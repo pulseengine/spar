@@ -1,0 +1,85 @@
+name: Kani (nightly)
+
+# Bounded model checking (Kani). rust-cpu-capacity (owner, 2026-12-10): this
+# job moved out of ci.yml, where it ran on every pull request, merge_group and
+# push to main, to a nightly schedule inside the 00-09 UTC off-peak window.
+# It was and stays advisory (continue-on-error, not a required context).
+#
+# First-pass Kani harnesses for spar-solver + spar-codegen invariants.
+# Each harness mirrors a theorem in proofs/Proofs/Scheduling/ (RMBound,
+# EDF, RTA) and verifies the same invariant over bounded integer
+# arithmetic that Kani's CBMC backend can enumerate exactly.
+#
+# continue-on-error: true — these harnesses are first-pass; unwind
+# bounds may need tuning as we evolve them. The eventual hard-gate plan
+# is:
+#   1. Land harnesses + observe stable runtime over 2-3 weeks of CI.
+#   2. Once all three solver harnesses + the codegen harness complete
+#      in <5 min wall time with no unwind-assertion failures, flip
+#      continue-on-error to false and add to the required-checks list.
+#   3. At that point, extend MAX_TASKS from 4 to 8 and re-tune unwinds.
+
+# One run per schedule tick; a run never cancels its predecessor.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+on:
+  schedule:
+    # Daily 04:00 UTC
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  kani:
+    # "(advisory)" belongs in the name for as long as step 2 above is pending:
+    # `continue-on-error` greens the tick regardless, and "Kani Bounded Model
+    # Checking ✓" is exactly the claim a reader should not draw from that.
+    # Drop the marker in the same commit that flips continue-on-error to false
+    # and adds this to .github/required-contexts.txt — the gate will insist.
+    name: Kani Bounded Model Checking (advisory)
+    # Stays on ubuntu-24.04 because kani-verifier bundles CBMC (~100 MB)
+    # which we don't pre-install on the self-hosted runners. Once they ship Kani as a
+    # toolchain, switch to rust-cpu (the verification is RAM-modest but
+    # CPU-bound; CBMC is single-threaded per harness).
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install Kani
+        # Pinned: 0.63.0's bundled nightly-2025-06-03 cannot compile
+        # smol_str 0.3.6 ([0; _] / generic_arg_infer); 0.67.0 ships
+        # nightly-2025-11-21 which can. Validated locally (#252).
+        run: |
+          cargo install --locked kani-verifier --version 0.67.0
+          cargo kani setup
+      - name: Run Kani on spar-solver
+        run: cargo kani --tests -p spar-solver
+      - name: Run Kani on spar-codegen (schedule harness)
+        run: cargo kani --tests -p spar-codegen --harness kani_emit_preserves_schedule
+      - name: Run Kani on spar-codegen (AADL contract harnesses)
+        # prove_thread_period_preserved_d1..d10 — period round-trip, stratified
+        #   by decimal digit count; union of bands = (0, 10^9] ns exactly (the
+        #   single full-domain harness OOM'd CBMC / 6h-timed-out CI, #252)
+        # prove_port_direction_preserved — WIT direction token mapping
+        # prove_access_right_preserved   — Read_Only never widens to &mut
+        # kissat: ~2x faster than the default SAT backend on these
+        # bitvector-heavy instances (measured: d9 378s kissat / never
+        # finished with cadical+u64, #252). `_d` prefix-matches all ten
+        # period bands.
+        run: >-
+          cargo kani --tests -p spar-codegen --solver kissat
+          --harness prove_thread_period_preserved_d
+          --harness prove_port_direction_preserved
+          --harness prove_access_right_preserved
