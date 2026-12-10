@@ -441,16 +441,7 @@ impl GlobalScope {
     /// `Base_Type`. REQ-CODEGEN-WIT-ARRAY-001 (GitHub #345).
     fn array_of(&self, from_package: &Name, classifier: &ClassifierRef) -> Option<DataShape> {
         use crate::item_tree::PropertyExpr;
-        let resolved = self.resolve_classifier(from_package, classifier);
-        let (loc, decl_package) = match &resolved {
-            ResolvedClassifier::ComponentType { loc, package } => (*loc, package.clone()),
-            _ => return None,
-        };
-        let ct = self.get_component_type(loc)?;
-        if ct.category != crate::item_tree::ComponentCategory::Data {
-            return None;
-        }
-        let tree = self.tree(loc.tree)?;
+        let (decl_package, chain) = self.data_type_property_chain(from_package, classifier)?;
         // Last path segment of an enum literal, so a qualified value like
         // `Data_Model::Array` still matches `Array`.
         fn leaf(v: &str) -> &str {
@@ -475,34 +466,38 @@ impl GlobalScope {
                 _ => None,
             }
         }
-        let mut is_array = false;
-        let mut base_type: Option<ClassifierRef> = None;
-        let mut dim: Option<u64> = None;
-        for &pa_idx in &ct.property_associations {
-            let pa = &tree.property_associations[pa_idx];
+        // Child first (#737): the first association of each property wins.
+        let mut is_array: Option<bool> = None;
+        let mut base_type: Option<Option<ClassifierRef>> = None;
+        let mut dim: Option<Option<u64>> = None;
+        for pa in chain {
             let pn = pa.name.property_name.as_str();
             if pn.eq_ignore_ascii_case("Data_Representation") {
-                is_array = match &pa.typed_value {
+                is_array.get_or_insert_with(|| match &pa.typed_value {
                     Some(PropertyExpr::Enum(n)) => n.as_str().eq_ignore_ascii_case("Array"),
                     _ => leaf(&pa.value).eq_ignore_ascii_case("Array"),
-                };
+                });
             } else if pn.eq_ignore_ascii_case("Base_Type") {
-                base_type = pa.typed_value.as_ref().and_then(first_classifier).cloned();
+                base_type.get_or_insert_with(|| {
+                    pa.typed_value.as_ref().and_then(first_classifier).cloned()
+                });
             } else if pn.eq_ignore_ascii_case("Dimension") {
-                dim = pa
-                    .typed_value
-                    .as_ref()
-                    .and_then(first_int)
-                    .filter(|&n| n >= 0)
-                    .map(|n| n as u64);
+                dim.get_or_insert_with(|| {
+                    pa.typed_value
+                        .as_ref()
+                        .and_then(first_int)
+                        .filter(|&n| n >= 0)
+                        .map(|n| n as u64)
+                });
             }
         }
-        if !is_array {
+        if is_array != Some(true) {
             return None;
         }
+        let dim = dim.flatten();
         // Without a Base_Type the element is unknown — leave it Opaque so codegen
         // keeps its legacy handling rather than fabricating an element type.
-        let base = base_type?;
+        let base = base_type.flatten()?;
         let element = self.resolve_data_shape(&decl_package, &base);
         // If the element itself does not resolve to a concrete shape (an unsized
         // or unresolvable Base_Type — e.g. a `Base_Types::Float` with no
@@ -527,6 +522,58 @@ impl GlobalScope {
             .map(|(bytes, _)| bytes)
     }
 
+    /// The property associations of a `data` component type followed by those
+    /// of every type it `extends`, child first. A caller that keeps the first
+    /// association per property name therefore lets an extending type override
+    /// its parent. The standard `Base_Types` declares `Float_32 extends Float`
+    /// with `Data_Representation => Float` only on `Float`; reading the type's
+    /// own block alone lowered `Float_32` to `u32` (#737). Also returns the
+    /// declaring package of the classifier itself. `None` when the classifier
+    /// is not a `data` component type. The walk stops after
+    /// `MAX_EXTENDS_DEPTH` levels, so an `extends` cycle terminates.
+    fn data_type_property_chain(
+        &self,
+        from_package: &Name,
+        classifier: &ClassifierRef,
+    ) -> Option<(Name, Vec<&PropertyAssociationItem>)> {
+        const MAX_EXTENDS_DEPTH: usize = 32;
+        let mut out = Vec::new();
+        let mut decl_package: Option<Name> = None;
+        let mut pkg = from_package.clone();
+        let mut cref = classifier.clone();
+        for _ in 0..MAX_EXTENDS_DEPTH {
+            let (loc, package) = match self.resolve_classifier(&pkg, &cref) {
+                ResolvedClassifier::ComponentType { loc, package } => (loc, package),
+                _ => break,
+            };
+            let Some(ct) = self.get_component_type(loc) else {
+                break;
+            };
+            if ct.category != crate::item_tree::ComponentCategory::Data {
+                break;
+            }
+            let Some(tree) = self.tree(loc.tree) else {
+                break;
+            };
+            if decl_package.is_none() {
+                decl_package = Some(package.clone());
+            }
+            out.extend(
+                ct.property_associations
+                    .iter()
+                    .map(|&idx| &tree.property_associations[idx]),
+            );
+            match &ct.extends {
+                Some(parent) => {
+                    cref = parent.clone();
+                    pkg = package;
+                }
+                None => break,
+            }
+        }
+        decl_package.map(|p| (p, out))
+    }
+
     /// Resolve a scalar `data` type to its (`Data_Size` bytes, representation).
     /// Reads the Data Modeling Annex `Data_Representation` (Integer vs Float) and
     /// `Number_Representation` (Signed vs Unsigned); both default to
@@ -537,44 +584,37 @@ impl GlobalScope {
         from_package: &Name,
         classifier: &ClassifierRef,
     ) -> Option<(u64, ScalarKind)> {
-        let resolved = self.resolve_classifier(from_package, classifier);
-        let loc = match &resolved {
-            ResolvedClassifier::ComponentType { loc, .. } => *loc,
-            _ => return None,
-        };
-        let ct = self.get_component_type(loc)?;
-        if ct.category != crate::item_tree::ComponentCategory::Data {
-            return None;
-        }
-        let tree = self.tree(loc.tree)?;
+        let (_, chain) = self.data_type_property_chain(from_package, classifier)?;
         // Last path segment of an enum literal, so a qualified value like
         // `Data_Model::Float` still matches `Float`.
         fn leaf(v: &str) -> &str {
             v.rsplit("::").next().unwrap_or(v).trim()
         }
-        let mut bytes = None;
-        let mut is_float = false;
-        let mut is_signed = false;
-        for &pa_idx in &ct.property_associations {
-            let pa = &tree.property_associations[pa_idx];
+        // Child first (#737): the first association of each property wins.
+        let mut bytes: Option<Option<u64>> = None;
+        let mut is_float: Option<bool> = None;
+        let mut is_signed: Option<bool> = None;
+        for pa in chain {
             let pn = pa.name.property_name.as_str();
             if pn.eq_ignore_ascii_case("Data_Size") || pn.eq_ignore_ascii_case("Source_Data_Size") {
                 // parse_size_value returns BITS ("8 Bytes" -> 64).
-                bytes = crate::property_value::parse_size_value(&pa.value).map(|bits| bits / 8);
+                bytes.get_or_insert_with(|| {
+                    crate::property_value::parse_size_value(&pa.value).map(|bits| bits / 8)
+                });
             } else if pn.eq_ignore_ascii_case("Data_Representation") {
-                is_float = leaf(&pa.value).eq_ignore_ascii_case("Float");
+                is_float.get_or_insert_with(|| leaf(&pa.value).eq_ignore_ascii_case("Float"));
             } else if pn.eq_ignore_ascii_case("Number_Representation") {
-                is_signed = leaf(&pa.value).eq_ignore_ascii_case("Signed");
+                is_signed.get_or_insert_with(|| leaf(&pa.value).eq_ignore_ascii_case("Signed"));
             }
         }
-        let kind = if is_float {
+        let kind = if is_float == Some(true) {
             ScalarKind::Float
-        } else if is_signed {
+        } else if is_signed == Some(true) {
             ScalarKind::Signed
         } else {
             ScalarKind::Unsigned
         };
-        Some((bytes?, kind))
+        Some((bytes.flatten()?, kind))
     }
 
     /// Resolve a classifier reference from within a package context.
