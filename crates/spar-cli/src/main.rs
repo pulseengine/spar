@@ -2680,7 +2680,31 @@ fn cmd_codegen(args: &[String]) {
         trees.push(spar_hir_def::file_item_tree(&db, sf));
     }
 
-    let scope = spar_hir_def::GlobalScope::from_trees(trees);
+    let scope = spar_hir_def::GlobalScope::from_trees(trees.clone());
+
+    // #445: a property whose set or name no loaded file declares is read by
+    // nothing. analyze, verify and diff report it; codegen did not, so a user
+    // who only ran codegen could not tell an invented property from a
+    // satisfied one. Reported here with the same severities; a Warning does
+    // not change codegen's exit status.
+    let property_diags: Vec<_> = trees
+        .iter()
+        .flat_map(|tree| spar_analysis::property_set_refs::check_property_set_refs(tree, &scope))
+        .collect();
+    for diag in &property_diags {
+        let label = match diag.severity {
+            spar_analysis::Severity::Error => "\x1b[1;31m[ERROR]\x1b[0m  ",
+            spar_analysis::Severity::Warning => "\x1b[1;33m[WARNING]\x1b[0m",
+            spar_analysis::Severity::Info => "\x1b[1;34m[INFO]\x1b[0m   ",
+        };
+        eprintln!(
+            "{label} {}: {} \x1b[2m(at {})\x1b[0m",
+            diag.analysis,
+            diag.message,
+            diag.path.join("/")
+        );
+    }
+
     let inst = spar_hir_def::instance::SystemInstance::instantiate(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
