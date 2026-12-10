@@ -67,6 +67,10 @@ pub enum ScalarKind {
     Unsigned,
     Signed,
     Float,
+    /// `Data_Representation => Boolean` (the standard `Base_Types::Boolean`).
+    /// WIT `bool`, Rust `bool`, whatever its `Data_Size`; 1 byte when it
+    /// declares none. #709 item 1.
+    Boolean,
 }
 
 /// One field of a [`DataShape::Record`] — a subcomponent of a data impl.
@@ -437,8 +441,16 @@ impl GlobalScope {
             };
         }
         // A data type carrying Data_Size = a scalar.
-        if let Some((bytes, kind)) = self.scalar_of(from_package, classifier) {
-            return DataShape::Scalar { bytes, kind };
+        // A Boolean needs no Data_Size: 1 byte when it declares none.
+        match self.scalar_of(from_package, classifier) {
+            Some((bytes, ScalarKind::Boolean)) => {
+                return DataShape::Scalar {
+                    bytes: bytes.unwrap_or(1),
+                    kind: ScalarKind::Boolean,
+                };
+            }
+            Some((Some(bytes), kind)) => return DataShape::Scalar { bytes, kind },
+            _ => {}
         }
         // A data type declaring an Array Data_Representation = a WIT list of its
         // Base_Type element (fixed-size when Dimension is set).
@@ -534,7 +546,7 @@ impl GlobalScope {
     /// without instantiating them. REQ-CODEGEN-WIT-RECORDS-001.
     pub fn data_size_bytes(&self, from_package: &Name, classifier: &ClassifierRef) -> Option<u64> {
         self.scalar_of(from_package, classifier)
-            .map(|(bytes, _)| bytes)
+            .and_then(|(bytes, _)| bytes)
     }
 
     /// The property associations of a `data` component type followed by those
@@ -593,12 +605,13 @@ impl GlobalScope {
     /// Reads the Data Modeling Annex `Data_Representation` (Integer vs Float) and
     /// `Number_Representation` (Signed vs Unsigned); both default to
     /// integer/unsigned when unspecified. Returns `None` when the classifier is
-    /// not a `data` type or declares no `Data_Size`. REQ-CODEGEN-WIT-RECORDS-001.
+    /// not a `data` type; the size is `None` when it declares no `Data_Size`.
+    /// REQ-CODEGEN-WIT-RECORDS-001.
     fn scalar_of(
         &self,
         from_package: &Name,
         classifier: &ClassifierRef,
-    ) -> Option<(u64, ScalarKind)> {
+    ) -> Option<(Option<u64>, ScalarKind)> {
         let (_, chain) = self.data_type_property_chain(from_package, classifier)?;
         // Last path segment of an enum literal, so a qualified value like
         // `Data_Model::Float` still matches `Float`.
@@ -607,7 +620,7 @@ impl GlobalScope {
         }
         // Child first (#737): the first association of each property wins.
         let mut bytes: Option<Option<u64>> = None;
-        let mut is_float: Option<bool> = None;
+        let mut representation: Option<String> = None;
         let mut is_signed: Option<bool> = None;
         for pa in chain {
             let pn = pa.name.property_name.as_str();
@@ -617,19 +630,18 @@ impl GlobalScope {
                     crate::property_value::parse_size_value(&pa.value).map(|bits| bits / 8)
                 });
             } else if pn.eq_ignore_ascii_case("Data_Representation") {
-                is_float.get_or_insert_with(|| leaf(&pa.value).eq_ignore_ascii_case("Float"));
+                representation.get_or_insert_with(|| leaf(&pa.value).to_ascii_lowercase());
             } else if pn.eq_ignore_ascii_case("Number_Representation") {
                 is_signed.get_or_insert_with(|| leaf(&pa.value).eq_ignore_ascii_case("Signed"));
             }
         }
-        let kind = if is_float == Some(true) {
-            ScalarKind::Float
-        } else if is_signed == Some(true) {
-            ScalarKind::Signed
-        } else {
-            ScalarKind::Unsigned
+        let kind = match representation.as_deref() {
+            Some("boolean") => ScalarKind::Boolean,
+            Some("float") => ScalarKind::Float,
+            _ if is_signed == Some(true) => ScalarKind::Signed,
+            _ => ScalarKind::Unsigned,
         };
-        Some((bytes.flatten()?, kind))
+        Some((bytes.flatten(), kind))
     }
 
     /// Resolve a classifier reference from within a package context.

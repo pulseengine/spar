@@ -3015,6 +3015,24 @@ artifacts:
       timestamp: 2026-12-10T12:00:00Z
     release: v0.51.0
 
+  - id: REQ-CODEGEN-WIT-BOOL-001
+    type: requirement
+    title: A data type whose Data_Representation is Boolean shall generate WIT bool and Rust bool
+    status: implemented
+    description: |-
+      Refs #709 (item 1b). Up to v0.50.0 the resolver read Data_Representation only as Float or not, and a scalar needed a Data_Size. The standard Base_Types::Boolean declares Data_Representation => Boolean and no size, so a port typed by it became an opaque list<u8> alias and a record field typed by it was refused ("type declares no Data_Size and has no fields"). IMPLEMENTED: ScalarKind::Boolean. GlobalScope::scalar_of keeps the first Data_Representation found, child first through extends, and reports the declared size separately; resolve_data_shape makes a Boolean representation a scalar of its declared size, or 1 byte when it declares none. wit_gen::scalar_wit and rust_gen::rust_scalar map it to bool at every size. data_size_bytes still reports only a declared Data_Size. ORACLE: crates/spar-hir-def/tests/data_shape_boolean.rs, 4 cases (Base_Types::Boolean is a 1-byte Boolean; a declared 4-byte size is kept; an extension inherits Boolean; a child's own Integer representation overrides it); wit_gen boolean_representation_becomes_wit_bool (record fields from Base_Types::Boolean and a sized local Boolean become bool, a Boolean port aliases bool, no list<u8>, wit-parser accepts it); rust_gen boolean_scalar_is_rust_bool. With the Boolean arm disabled, 3 of 4 resolver cases and the WIT case fail; the override case passes. CORPUS: spar analyze --format json and spar codegen --format wit on the 1402 system roots in test-data, main (7b5660c) vs this change: 54 roots differ, all in codegen output; no analyze output and no exit code changes. 39 list<u8> aliases become bool, and 99 Boolean-field refusals disappear with none added; the roots that held them still refuse on other fields.
+    tags: [codegen, wit, data-model, aadl]
+    links:
+      - type: traces-to
+        target: REQ-AADL-BUILTIN-BASE-TYPES-001
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-RECORDS-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-10T14:30:00Z
+    release: v0.51.0
+
   - id: REQ-CODEGEN-WIT-EXTENDS-001
     type: requirement
     title: A data type's Data Modeling Annex properties shall be inherited through extends when codegen resolves its WIT shape
