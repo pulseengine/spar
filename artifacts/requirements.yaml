@@ -2997,6 +2997,24 @@ artifacts:
       - type: traces-to
         target: REQ-CODEGEN-WIT-STATE-001
 
+  - id: REQ-CODEGEN-WIT-EXTENDS-001
+    type: requirement
+    title: A data type's Data Modeling Annex properties shall be inherited through extends when codegen resolves its WIT shape
+    status: implemented
+    description: |-
+      Refs #737, #709. GlobalScope::scalar_of and array_of read Data_Size, Data_Representation, Number_Representation, Base_Type and Dimension from a data type's own properties block only. The standard Base_Types declares 'data Float_32 extends Float' with 'Data_Model::Data_Representation => Float' only on Float, so a Base_Types::Float_32 record field lowered to u32 with exit 0 and no diagnostic (reproduced on main 9c3d228 with test-data/aadl2rust/base_types.aadl). IMPLEMENTED: data_type_property_chain collects the associations of the type and of every type it extends, child first, and both readers keep the first association per property, so an extending type overrides its parent. The walk stops after 32 levels, so an extends cycle terminates. ORACLE: crates/spar-hir-def/tests/data_shape_extends.rs, 6 cases (Float_32/Float_64 are f32/f64; two-level inheritance; child overrides parent for Number_Representation and Data_Size; an Array inherits representation, Base_Type and Dimension; an unsized chain stays Opaque; a cycle terminates). 4 fail on main's resolver; the two controls pass on both. CORPUS: resolve_data_shape over every data type and data implementation in test-data (2981 shapes, each directory loaded as one project), main vs this change: 6 differ, all Unsigned -> Float (Base_Types::Float_32/Float_64 in aadl2rust and Using::Float_32/Float_64 in aadlib producer_consumer_ba2, and the two aadl2rust records that hold one). This blocks #709 item 1a: a built-in Base_Types would otherwise ship the u32 lowering to every model.
+    tags: [codegen, wit, data-model, aadl, defect]
+    links:
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-RECORDS-001
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-ARRAY-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-10T08:00:00Z
+    release: v0.51.0
+
   - id: REQ-CODEGEN-WIT-ARRAY-001
     type: requirement
     title: "Structured WIT list from a Data Modeling Annex Array data type"
