@@ -122,9 +122,17 @@ end Base_Types;
 "#;
 
 /// The package lowered to an item tree, once per process.
+///
+/// Under Miri the tree is empty. Parsing goes through rowan, whose arena
+/// trips Miri's borrow checker (rust-analyzer/rowan#192), so every test that
+/// parses is already ignored there. Without this, every Miri test that builds
+/// a `GlobalScope` would parse this package.
 pub fn item_tree() -> Arc<ItemTree> {
     static TREE: OnceLock<Arc<ItemTree>> = OnceLock::new();
     TREE.get_or_init(|| {
+        if cfg!(miri) {
+            return Arc::new(ItemTree::default());
+        }
         let parse = spar_syntax::parse(SOURCE);
         Arc::new(crate::item_tree::lower::lower_file(&parse.syntax_node()))
     })
