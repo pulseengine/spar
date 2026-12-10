@@ -166,11 +166,27 @@ impl GlobalScope {
     /// read the trees, it KEEPS them (`scope.trees` below), so it needs to be
     /// able to produce an owned `Arc`. `AsRef<ItemTree>` would have compiled
     /// for the read paths and failed at the one line that stores.
+    ///
+    /// When no tree declares a package `Base_Types`, the standard one is
+    /// appended as the last tree (see [`crate::base_types`]).
     pub fn from_trees<T: std::borrow::Borrow<std::sync::Arc<ItemTree>>>(trees: Vec<T>) -> Self {
+        let mut trees: Vec<std::sync::Arc<ItemTree>> =
+            trees.iter().map(|t| t.borrow().clone()).collect();
+        let declares_base_types = trees.iter().any(|t| {
+            t.packages.iter().any(|(_, p)| {
+                p.name
+                    .as_str()
+                    .eq_ignore_ascii_case(crate::base_types::NAME)
+            })
+        });
+        if !declares_base_types {
+            trees.push(crate::base_types::item_tree());
+        }
+
         let mut scope = GlobalScope::default();
 
         for (tree_idx, tree) in trees.iter().enumerate() {
-            let tree: &ItemTree = tree.borrow();
+            let tree: &ItemTree = tree;
             for (_idx, pkg) in tree.packages.iter() {
                 let mut pkg_scope = PackageScope {
                     name: pkg.name.clone(),
@@ -256,8 +272,7 @@ impl GlobalScope {
             }
         }
 
-        // One Arc clone per tree, which is a refcount bump, not a deep copy.
-        scope.trees = trees.iter().map(|t| t.borrow().clone()).collect();
+        scope.trees = trees;
 
         // Register standard predefined property sets (AS5506 Appendix A)
         // so they can be resolved without explicit `with` imports.

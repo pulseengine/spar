@@ -16,6 +16,7 @@
 //!                               spar-analysis (type checking, etc.)
 //! ```
 
+pub mod base_types;
 pub mod category_rules;
 pub mod feature_group;
 pub mod instance;
