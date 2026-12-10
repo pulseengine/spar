@@ -13,10 +13,19 @@
 //! OSATE models use them without a file, and on the vendored corpus they are
 //! 136 of the 160 reports (Data_Model, SEI, ARINC653 lead), so as warnings
 //! they would bury the misspelt and unloaded sets this check exists for.
+//!
+//! A property name that a loaded file's property set does not declare
+//! (`My_Props::Dregion` where `My_Props` declares only `Region`) is the same
+//! silent failure one level down, and is a Warning too
+//! (REQ-AADL-UNDECLARED-PROPERTY-NAME-001). Only sets that a loaded file
+//! declares are checked this way: the predeclared sets come from spar's own
+//! tables ([`spar_hir_def::standard_properties`]), which do not claim to list
+//! every property of AS5506 Appendix A.
 
 use rustc_hash::FxHashMap;
-use spar_hir_def::GlobalScope;
 use spar_hir_def::item_tree::ItemTree;
+use spar_hir_def::standard_properties::is_standard_property_set;
+use spar_hir_def::{GlobalScope, ResolvedProperty};
 
 use crate::{AnalysisDiagnostic, Severity};
 
@@ -50,12 +59,30 @@ pub fn check_property_set_refs(tree: &ItemTree, scope: &GlobalScope) -> Vec<Anal
     // Unknown set (lowercase) -> (spelling as first written, association names).
     let mut unknown: FxHashMap<String, (String, Vec<String>)> = FxHashMap::default();
     let mut order: Vec<String> = Vec::new();
+    // Associations whose set a loaded file declares but whose name it does
+    // not, each listed once, in source order.
+    let mut unknown_names: Vec<(String, String, String)> = Vec::new();
     for (_idx, assoc) in tree.property_associations.iter() {
         let Some(set) = &assoc.name.property_set else {
             continue;
         };
         let key = set.as_str().to_ascii_lowercase();
         if known.contains(&key) {
+            if !is_standard_property_set(set.as_str())
+                && matches!(
+                    scope.resolve_property(set, &assoc.name.property_name),
+                    ResolvedProperty::Unresolved
+                )
+            {
+                let shown = assoc.name.to_string();
+                if !unknown_names.iter().any(|(_, _, s)| *s == shown) {
+                    unknown_names.push((
+                        set.as_str().to_string(),
+                        assoc.name.property_name.as_str().to_string(),
+                        shown,
+                    ));
+                }
+            }
             continue;
         }
         let entry = unknown.entry(key.clone()).or_insert_with(|| {
@@ -117,5 +144,19 @@ pub fn check_property_set_refs(tree: &ItemTree, scope: &GlobalScope) -> Vec<Anal
                 data: None,
             }
         })
+        .chain(
+            unknown_names
+                .iter()
+                .map(|(set, name, shown)| AnalysisDiagnostic {
+                    severity: Severity::Warning,
+                    message: format!(
+                        "property set '{set}' does not declare a property '{name}', so {shown} \
+                     cannot be checked; correct the name, or declare '{name}' in '{set}'"
+                    ),
+                    path: path.clone(),
+                    analysis: ANALYSIS_NAME.to_string(),
+                    data: None,
+                }),
+        )
         .collect()
 }

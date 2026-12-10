@@ -7934,6 +7934,22 @@ artifacts:
       timestamp: 2026-10-29T05:39:50Z
     release: v0.49.0
 
+  - id: REQ-AADL-UNDECLARED-PROPERTY-NAME-001
+    type: requirement
+    title: A property association naming a property that its declared property set does not declare shall be reported, and spar codegen shall report both shapes
+    status: implemented
+    description: |-
+      Refs #445. Two gaps left after REQ-AADL-UNDECLARED-PROPERTY-SET-001 (v0.49.0). (1) gale's shape, reproduced on spar 0.49.0: a loaded property set My_Props declares only Region and a system sets My_Props::Dregion => 3; spar parse exits 0 and spar analyze reports nothing about Dregion. (2) spar codegen, the command the issue's reproduction used, did not run the property-set check, so Nonsense_Properties::Not_A_Real_Thing still gave no diagnostic and exit 0 there. IMPLEMENTED: property_set_refs::check_property_set_refs also reports each association whose set a loaded file declares but whose name resolves to neither a property nor a constant of that set (GlobalScope::resolve_property, case-insensitive), once per association name, as a Warning. spar codegen runs the same check and prints its Warnings and Infos before generating; its exit status is unchanged, matching analyze, where these are Warnings. SCOPE: only sets a loaded file declares are checked for names. The predeclared sets come from spar's own tables in spar_hir_def::standard_properties, which are incomplete: on the corpus, checking them would add 271 reports of Communication_Properties::Timing, an AS5506 property the table lacks. CORPUS (2084 test-data files, each directory loaded as one project): 80 new Warnings, all in the five HawkeyeUAV VERDICT models (ModelA 4, B/C1/C2/D 19 each), where the models use VERDICT_Properties names (situated, flowType, the *DAL properties) that the VERDICT_Properties.aadl beside them does not declare; checked by hand on ModelA. ORACLES: crates/spar-cli/tests/undeclared_property_set.rs, 6 new cases: an undeclared name in a loaded set is a Warning naming set and name; the declared name in another letter case is silent; a repeated name is reported once; codegen warns on an undeclared set and on an undeclared name, exits 0 and still writes; codegen is silent on a declared property. NOT CLAIMED: names in predeclared sets; the stricter rule that a set must be named in the package's with clause; failing codegen on these Warnings.
+    tags: [aadl, properties, name-resolution, codegen, defect]
+    links:
+      - type: traces-to
+        target: REQ-AADL-UNDECLARED-PROPERTY-SET-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-10T06:00:00Z
+    release: v0.51.0
+
   - id: REQ-FUZZ-SOLVER-RSS-001
     type: requirement
     title: fuzz_scheduler_solver's recurring out-of-memory failures shall be explained by a replay and, if run-level, the fuzz session bounded
