@@ -2997,6 +2997,24 @@ artifacts:
       - type: traces-to
         target: REQ-CODEGEN-WIT-STATE-001
 
+  - id: REQ-AADL-BUILTIN-BASE-TYPES-001
+    type: requirement
+    title: The Data Modeling Annex's standard Base_Types package shall be built in, so a model that uses it needs no copy of it
+    status: implemented
+    description: |-
+      Refs #709 (item 1a). Up to v0.50.0 spar had no built-in Base_Types, so a model that said 'with Base_Types' without loading its own copy got no Data_Size for Base_Types::Float_32 and the other sized types, and codegen refused every record field typed by one ("type declares no Data_Size"). relay's falcon-cascade model hit this on all 137 scalar fields. IMPLEMENTED: crates/spar-hir-def/src/base_types.rs holds the standard package's text (identical to test-data/aadl2rust/base_types.aadl, which the first-party OSATE baseline covers) and lowers it once per process. GlobalScope::from_trees appends it as the last tree when no loaded tree declares a package named Base_Types (compared without case), so a model that declares its own replaces it and no duplicate-package diagnostic arises. Under Miri the built-in tree is empty: parsing goes through rowan, which trips Miri (rust-analyzer/rowan#192), and every Miri test that builds a GlobalScope would otherwise parse it (CI Miri, instance:: filter: UB in test_circular_containment_direct_cycle without the guard, 30 passed / 45 ignored with it, reproduced locally). ORACLE: crates/spar-hir-def/tests/builtin_base_types.rs, 7 cases (every sized standard type resolves to its size and kind; a user type extending Float_32 inherits f32; the unsized standard types stay Opaque; a model's own Base_Types replaces the built-in; the name match ignores case; the built-in parses and lowers without diagnostics; its text equals the oracle-covered copy). With the injection disabled 2 fail and the 5 controls pass. Hand mutants: always injecting, a case-sensitive match and never injecting are each caught; appending vs prepending the tree is equivalent (no caller maps an ItemLoc.tree to its own list). CORPUS: spar analyze --format json and spar codegen --format wit on every system implementation in test-data (1402 roots, each directory loaded as one project), without vs with the built-in: 36 roots differ. Analysis diagnostics are unchanged (0 of 69605 differ). Instance JSON gains the Data_Model properties data instances inherit from Base_Types, and their package prints as Base_Types instead of the reference's spelling. Codegen: 7 paparazzi roots that were refused now generate (exit 1 -> 0), and 31 opaque list<u8> aliases become u32, s16, s8 or f32. Base_Types::Integer, Natural, Float, Character and String have no Data_Size in the standard and stay opaque; Boolean -> bool is #709 item 1b.
+    tags: [codegen, wit, data-model, aadl]
+    links:
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-EXTENDS-001
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-RECORDS-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-10T12:00:00Z
+    release: v0.51.0
+
   - id: REQ-CODEGEN-WIT-EXTENDS-001
     type: requirement
     title: A data type's Data Modeling Annex properties shall be inherited through extends when codegen resolves its WIT shape
