@@ -36,6 +36,7 @@ fn rust_scalar(bytes: u64, kind: ScalarKind) -> Option<&'static str> {
             8 => Some("u64"),
             _ => None,
         },
+        ScalarKind::Boolean => Some("bool"),
     }
 }
 
@@ -870,6 +871,15 @@ fn flatten_record_rust(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #709 item 1: a Boolean representation is Rust `bool` at every size, in
+    /// lock-step with `wit_gen::scalar_wit`.
+    #[test]
+    fn boolean_scalar_is_rust_bool() {
+        for bytes in [1, 4] {
+            assert_eq!(rust_scalar(bytes, ScalarKind::Boolean), Some("bool"));
+        }
+    }
 
     #[test]
     fn pascal_case_conversion() {

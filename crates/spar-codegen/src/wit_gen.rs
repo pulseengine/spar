@@ -43,6 +43,7 @@ fn scalar_wit(bytes: u64, kind: ScalarKind) -> Option<&'static str> {
             8 => Some("u64"),
             _ => None,
         },
+        ScalarKind::Boolean => Some("bool"),
     }
 }
 
@@ -920,6 +921,94 @@ end NumPkg;
         let mut resolve = wit_parser::Resolve::new();
         resolve
             .push_str("num.wit", &file.content)
+            .unwrap_or_else(|e| {
+                panic!("generated WIT failed to parse: {e}\n---\n{}", file.content)
+            });
+    }
+
+    /// #709 item 1: `Data_Representation => Boolean` maps to WIT `bool`, for the
+    /// built-in `Base_Types::Boolean` (no `Data_Size`), for a local Boolean
+    /// that declares a size, and for a port typed by Boolean directly.
+    #[test]
+    fn boolean_representation_becomes_wit_bool() {
+        let aadl = r#"
+package BoolPkg
+public
+    with Base_Types;
+
+    data WideFlag
+        properties
+            Data_Model::Data_Representation => Boolean;
+            Data_Size => 4 Bytes;
+    end WideFlag;
+
+    data Status
+    end Status;
+
+    data implementation Status.Impl
+        subcomponents
+            armed: data Base_Types::Boolean;
+            healthy: data WideFlag;
+            count: data Base_Types::Unsigned_8;
+    end Status.Impl;
+
+    process Ctl
+        features
+            status_in: in data port Status.Impl;
+            enable_in: in data port Base_Types::Boolean;
+    end Ctl;
+
+    process implementation Ctl.Impl
+    end Ctl.Impl;
+
+    system Top
+    end Top;
+
+    system implementation Top.Impl
+        subcomponents
+            ctl: process Ctl.Impl;
+    end Top.Impl;
+end BoolPkg;
+"#;
+        let db = spar_hir_def::HirDefDatabase::default();
+        let sf = spar_base_db::SourceFile::new(&db, "bool.aadl".to_string(), aadl.to_string());
+        let tree = spar_hir_def::file_item_tree(&db, sf);
+        let scope = GlobalScope::from_trees(vec![tree]);
+        let inst = SystemInstance::instantiate(
+            &scope,
+            &Name::new("BoolPkg"),
+            &Name::new("Top"),
+            &Name::new("Impl"),
+        );
+        let idx = inst
+            .all_components()
+            .find(|(_, c)| c.category == ComponentCategory::Process)
+            .map(|(idx, _)| idx)
+            .expect("test model has a process");
+        let file = generate_wit(&inst, &scope, idx).expect("wit generation should succeed");
+        let body: String = file
+            .content
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        for want in [
+            "armed: bool",
+            "healthy: bool",
+            "count: u8",
+            "type base-types-boolean = bool;",
+        ] {
+            assert!(body.contains(want), "expected `{want}`:\n{body}");
+        }
+        assert!(
+            !body.contains("list<u8>"),
+            "no opaque type expected:\n{body}"
+        );
+
+        let mut resolve = wit_parser::Resolve::new();
+        resolve
+            .push_str("bool.wit", &file.content)
             .unwrap_or_else(|e| {
                 panic!("generated WIT failed to parse: {e}\n---\n{}", file.content)
             });
