@@ -22,15 +22,25 @@ public
 end App;
 "#;
 
-fn shape(pkg: Option<&str>, name: &str) -> DataShape {
+fn scope() -> GlobalScope {
     let db = spar_hir_def::HirDefDatabase::default();
     let sf = spar_base_db::SourceFile::new(&db, "app.aadl".to_string(), MODEL.to_string());
-    let scope = GlobalScope::from_trees(vec![spar_hir_def::file_item_tree(&db, sf)]);
-    let cref = match pkg {
+    GlobalScope::from_trees(vec![spar_hir_def::file_item_tree(&db, sf)])
+}
+
+fn cref(pkg: Option<&str>, name: &str) -> ClassifierRef {
+    match pkg {
         Some(p) => ClassifierRef::qualified(Name::new(p), Name::new(name)),
         None => ClassifierRef::type_only(Name::new(name)),
-    };
-    scope.resolve_data_shape(&Name::new("App"), &cref)
+    }
+}
+
+fn shape(pkg: Option<&str>, name: &str) -> DataShape {
+    scope().resolve_data_shape(&Name::new("App"), &cref(pkg, name))
+}
+
+fn declared_size(pkg: Option<&str>, name: &str) -> Option<u64> {
+    scope().data_size_bytes(&Name::new("App"), &cref(pkg, name))
 }
 
 fn boolean(bytes: u64) -> DataShape {
@@ -69,4 +79,15 @@ fn a_child_representation_overrides_boolean() {
             kind: ScalarKind::Unsigned
         }
     );
+}
+
+/// `data_size_bytes` reports only a size the model declares. The standard
+/// Boolean declares none, so it stays `None` even though its shape defaults
+/// to one byte.
+// rivet: verifies REQ-CODEGEN-WIT-BOOL-001
+#[test]
+fn data_size_bytes_reports_only_a_declared_size() {
+    assert_eq!(declared_size(None, "WideFlag"), Some(4));
+    assert_eq!(declared_size(None, "NotBool"), Some(2));
+    assert_eq!(declared_size(Some("Base_Types"), "Boolean"), None);
 }
