@@ -6,8 +6,9 @@ name: Plant controls (nightly)
 # manifest, so no control had been shown to go red.
 #
 # Advisory and not required: schedule and workflow_dispatch only. Each job
-# runs the controls whose check it can reproduce, on the runner and toolchain
-# that check uses. plant is pinned to the commit witness uses; the action at
+# runs the controls whose check it can reproduce, with the toolchain that
+# check uses. Every job is GitHub-hosted: the run is nightly and not latency
+# critical, so it does not take self-hosted capacity. plant is pinned to the commit witness uses; the action at
 # that commit builds plant from its own source.
 
 on:
@@ -58,10 +59,7 @@ jobs:
     needs: once
     if: needs.once.outputs.skip != 'true'
     name: Plant controls (Format)
-    # Fail-closed form copied from witness: fork pull requests go to
-    # GitHub-hosted runners (plant executes the manifest's run commands). This
-    # workflow has no pull_request trigger, so it always resolves self-hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","light"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,7 +75,7 @@ jobs:
     needs: once
     if: needs.once.outputs.skip != 'true'
     name: Plant controls (Verification)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,7 +119,7 @@ jobs:
     needs: once
     if: needs.once.outputs.skip != 'true'
     name: Plant controls (Mutation Testing)
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

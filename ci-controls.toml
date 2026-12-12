@@ -145,9 +145,13 @@ check = "Mutation Testing"
 # to spar-verify whose function no test checks; every mutant of it survives
 # and the checker must fail. Without the plant the diff touches no Rust, so
 # nothing is selected and the checker passes ("no mutable source line").
+# The plant is stored as .rs.in and renamed here: as .rs it sits under a src/
+# path of no workspace crate, so the real in-diff gate would count its lines
+# as changed source that must select a mutant, and fail any PR touching it.
 run = '''
 f=crates/spar-verify/src/bin/zz_plant_mutant.rs
-if [ -f "$f" ]; then
+if [ -f "$f.in" ]; then
+  mv "$f.in" "$f"
   git diff --no-index /dev/null "$f" > pr.diff
 else
   git diff --no-index /dev/null ci-controls.toml > pr.diff
