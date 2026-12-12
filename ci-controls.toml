@@ -157,7 +157,9 @@ tools/check_mutants_report.py --output-dir mutants-out --in-diff pr.diff
 '''
 plant = "ci-controls/mutants-survivor-in-diff"
 expect = "fail"
-stderr_or_stdout_matches = 'zz_plant_mutant\.rs'
+# The checker's survivor verdict followed by the planted file in its missed
+# list. The bare file name alone also appears in cargo-mutants' CAUGHT lines.
+stderr_or_stdout_matches = '(?s)mutant\(s\) survived in lines this change touches.*\n  crates/spar-verify/src/bin/zz_plant_mutant\.rs:'
 timeout = 2400
 
 [[control]]
