@@ -44,6 +44,7 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "mutants-weekly.yml",
         "schedule, push to main, workflow_dispatch",
     ),
+    ("plant-controls.yml", "schedule, workflow_dispatch"),
     ("trace-fixtures.yml", "schedule, workflow_dispatch"),
     ("verification-weekly.yml", "schedule, workflow_dispatch"),
 ];
