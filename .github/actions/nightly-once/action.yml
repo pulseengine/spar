@@ -1,0 +1,62 @@
+name: Nightly once per UTC day
+description: >-
+  Sets skip=true when this workflow already has a successful run on main
+  created on today's UTC date. GitHub creates schedule events 8-16 h late, so
+  smithy's dispatcher also triggers each nightly at its slot by
+  workflow_dispatch. Whichever run comes second finds the first one's success
+  and skips, whatever its trigger. A run that skipped is green.
+  force=true runs regardless. Any API failure fails the step (fail closed): a
+  red run is reported, while a silent double run or a silent skip is not.
+inputs:
+  force:
+    description: Run even if today already has a successful run.
+    required: false
+    default: "false"
+outputs:
+  skip:
+    description: '"true" when the rest of the workflow should not run.'
+    value: ${{ steps.check.outputs.skip }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        RUN_ID: ${{ github.run_id }}
+        FORCE: ${{ inputs.force }}
+      run: |
+        set -euo pipefail
+        file="${WORKFLOW_REF%%@*}"
+        file="${file##*/}"
+        today="$(date -u +%F)"
+        if [ "$FORCE" = "true" ]; then
+          echo "force=true: running regardless of earlier runs today"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # gh api prints the error object on stdout for an HTTP error, so check
+        # the shape as well as the exit status.
+        runs="$(gh api "repos/$REPO/actions/workflows/$file/runs?branch=main&status=success&created=$today&per_page=100")"
+        # Count only runs this repository's own nightly triggers made. The
+        # branch filter alone also matches a fork PR whose head branch is
+        # named main and whose copy of this workflow adds a pull_request
+        # trigger; such a run must not be able to skip the real nightly.
+        trusted='select(.id != $me and .head_branch == "main"
+                 and .head_repository.full_name == $repo
+                 and (.event == "schedule" or .event == "workflow_dispatch"))'
+        n="$(jq -e --argjson me "$RUN_ID" --arg repo "$REPO" \
+          "if (.workflow_runs | type) == \"array\"
+           then [.workflow_runs[] | $trusted] | length
+           else error(\"response has no workflow_runs array\") end" <<<"$runs")"
+        if [ "$n" -gt 0 ]; then
+          echo "$file already has $n successful run(s) on main created $today (UTC); skipping"
+          jq -r --argjson me "$RUN_ID" --arg repo "$REPO" \
+            ".workflow_runs[] | $trusted | \"  \\(.id) \\(.event) \\(.created_at)\"" <<<"$runs"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "$file has no successful run on main created $today (UTC); running"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+        fi

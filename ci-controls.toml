@@ -135,3 +135,42 @@ exit "$rc"
 plant = "ci-controls/audit-nested-advisory"
 expect = "fail"
 stderr_or_stdout_matches = 'RUSTSEC-2022-0013'
+
+[[control]]
+id = "mutants-survivor-in-diff"
+check = "Mutation Testing"
+# The merge_group in-diff mode of the Mutation Testing job, on one crate. The
+# diff is built here from the scratch copy (it has no .git), so its hunks
+# always match the source cargo-mutants mutates. The plant adds a bin target
+# to spar-verify whose function no test checks; every mutant of it survives
+# and the checker must fail. Without the plant the diff touches no Rust, so
+# nothing is selected and the checker passes ("no mutable source line").
+run = '''
+f=crates/spar-verify/src/bin/zz_plant_mutant.rs
+if [ -f "$f" ]; then
+  git diff --no-index /dev/null "$f" > pr.diff
+else
+  git diff --no-index /dev/null ci-controls.toml > pr.diff
+fi
+cargo mutants --in-diff pr.diff --package spar-verify --cap-lints=true --timeout 300 --jobs 4 --output mutants-out || true
+tools/check_mutants_report.py --output-dir mutants-out --in-diff pr.diff
+'''
+plant = "ci-controls/mutants-survivor-in-diff"
+expect = "fail"
+# The checker's survivor verdict followed by the planted file in its missed
+# list. The bare file name alone also appears in cargo-mutants' CAUGHT lines.
+stderr_or_stdout_matches = '(?s)mutant\(s\) survived in lines this change touches.*\n  crates/spar-verify/src/bin/zz_plant_mutant\.rs:'
+timeout = 2400
+
+[[control]]
+id = "kani-failing-harness"
+check = "Kani Bounded Model Checking (nightly)"
+# One cheap real spar-solver harness keeps the baseline green; the plant adds
+# a harness whose assertion fails, which Kani must report. The nightly job
+# has no continue-on-error, so a red command is a red run: this control
+# proves the command goes red on a failing harness.
+run = "cargo kani --tests -p spar-solver --harness kani_zero_laxity_handled --harness zz_plant_kani_red"
+plant = "ci-controls/kani-failing-harness"
+expect = "fail"
+stderr_or_stdout_matches = 'Failed Checks: assertion failed: x < 255'
+timeout = 2400

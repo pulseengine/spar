@@ -1,0 +1,160 @@
+name: Plant controls (nightly)
+
+# Runs every control in ci-controls.toml with plant (pulseengine/plant): each
+# control's command must pass on a scratch copy of HEAD and fail on a copy
+# with its planted bad input. Until this workflow nothing executed the
+# manifest, so no control had been shown to go red.
+#
+# Advisory and not required: schedule and workflow_dispatch only. Each job
+# runs the controls whose check it can reproduce, on the runner and toolchain
+# that check uses. plant is pinned to the commit witness uses; the action at
+# that commit builds plant from its own source.
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if today (UTC) already has a successful run
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time per workflow, never cancelled: smithy's slot dispatch
+  # and GitHub's late cron run queue behind each other, and the second skips.
+  group: ${{ github.workflow }}-nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  once:
+    # Skips the rest of the run when today (UTC) already has a successful run
+    # of this workflow on main: smithy dispatches at the slot and GitHub's
+    # late cron must not run it twice. .github/actions/nightly-once.
+    name: Nightly once per UTC day
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.once.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions/nightly-once
+      - id: once
+        uses: ./.github/actions/nightly-once
+        with:
+          force: ${{ inputs.force || false }}
+
+  format-checks:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
+    name: Plant controls (Format)
+    # Fail-closed form copied from witness: fork pull requests go to
+    # GitHub-hosted runners (plant executes the manifest's run commands). This
+    # workflow has no pull_request trigger, so it always resolves self-hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","light"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+        with:
+          manifest: ci-controls.toml
+          only: claims-unledgered-overclaim claims-count-drift runner-guard-unguarded kani-ledger-unlisted
+
+  verification:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
+    name: Plant controls (Verification)
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+      - name: Install rivet
+        # The Verification Gate's pin (rivet v0.7.0, b7a17be).
+        run: |
+          cargo install --locked --git https://github.com/pulseengine/rivet \
+            --rev b7a17bef \
+            --bin rivet \
+            rivet-cli
+      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+        with:
+          manifest: ci-controls.toml
+          only: weekly-red-step weekly-step-timeout verify-gate-release-scoped
+
+  security-audit:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
+    name: Plant controls (Security Audit)
+    # The Security Audit job's runner: the self-hosted image cannot build
+    # cargo-audit (see ci.yml).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+        with:
+          tool: cargo-audit
+      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+        with:
+          manifest: ci-controls.toml
+          only: lock-out-of-date audit-nested-advisory
+
+  mutation-testing:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
+    name: Plant controls (Mutation Testing)
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: nightly-2026-08-26
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+        with:
+          # The Mutation Testing job's pin.
+          tool: cargo-mutants@27.1.0
+      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+        with:
+          manifest: ci-controls.toml
+          only: mutants-survivor-in-diff
+
+  kani:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
+    name: Plant controls (Kani)
+    # The Kani job's runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version 0.67.0
+          cargo kani setup
+      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+        with:
+          manifest: ci-controls.toml
+          only: kani-failing-harness

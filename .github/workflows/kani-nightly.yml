@@ -3,25 +3,26 @@ name: Kani (nightly)
 # Bounded model checking (Kani). rust-cpu-capacity (owner, 2026-12-10): this
 # job moved out of ci.yml, where it ran on every pull request, merge_group and
 # push to main, to a nightly schedule inside the 00-09 UTC off-peak window.
-# It was and stays advisory (continue-on-error, not a required context).
+# It is not a required context: a schedule-only workflow cannot gate a PR.
 #
-# First-pass Kani harnesses for spar-solver + spar-codegen invariants.
+# Kani harnesses for spar-solver + spar-codegen invariants.
 # Each harness mirrors a theorem in proofs/Proofs/Scheduling/ (RMBound,
 # EDF, RTA) and verifies the same invariant over bounded integer
 # arithmetic that Kani's CBMC backend can enumerate exactly.
 #
-# continue-on-error: true — these harnesses are first-pass; unwind
-# bounds may need tuning as we evolve them. The eventual hard-gate plan
-# is:
-#   1. Land harnesses + observe stable runtime over 2-3 weeks of CI.
-#   2. Once all three solver harnesses + the codegen harness complete
-#      in <5 min wall time with no unwind-assertion failures, flip
-#      continue-on-error to false and add to the required-checks list.
-#   3. At that point, extend MAX_TASKS from 4 to 8 and re-tune unwinds.
+# No continue-on-error: a failing harness turns the nightly run red. With
+# it, the job reported success whatever the harnesses did, so the nightly
+# could not fail (first run, 2026-12-11: 16/16 verified, read from the log
+# because the step conclusions could not say). The kani-failing-harness
+# control in ci-controls.toml proves the command goes red on a planted
+# failing harness.
 
-# One run per schedule tick; a run never cancels its predecessor.
+# A running run is never cancelled. The group is per workflow, so smithy's
+# slot dispatch and GitHub's late cron run queue, and the second skips.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_id }}
+  # One run at a time per workflow, never cancelled: smithy's slot dispatch
+  # and GitHub's late cron run queue behind each other, and the second skips.
+  group: ${{ github.workflow }}-nightly
   cancel-in-progress: false
 
 on:
@@ -29,6 +30,11 @@ on:
     # Daily 04:00 UTC
     - cron: "0 4 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if today (UTC) already has a successful run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,19 +44,40 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  once:
+    # Skips the rest of the run when today (UTC) already has a successful run
+    # of this workflow on main: smithy dispatches at the slot and GitHub's
+    # late cron must not run it twice. .github/actions/nightly-once.
+    name: Nightly once per UTC day
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.once.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions/nightly-once
+      - id: once
+        uses: ./.github/actions/nightly-once
+        with:
+          force: ${{ inputs.force || false }}
+
   kani:
-    # "(advisory)" belongs in the name for as long as step 2 above is pending:
-    # `continue-on-error` greens the tick regardless, and "Kani Bounded Model
-    # Checking ✓" is exactly the claim a reader should not draw from that.
-    # Drop the marker in the same commit that flips continue-on-error to false
-    # and adds this to .github/required-contexts.txt — the gate will insist.
-    name: Kani Bounded Model Checking (advisory)
+    needs: once
+    if: needs.once.outputs.skip != 'true'
+    # No "(advisory)" marker: without continue-on-error the tick follows the
+    # outcome. It is still not a required context (schedule-only workflow).
+    name: Kani Bounded Model Checking (nightly)
     # Stays on ubuntu-24.04 because kani-verifier bundles CBMC (~100 MB)
     # which we don't pre-install on the self-hosted runners. Once they ship Kani as a
     # toolchain, switch to rust-cpu (the verification is RAM-modest but
     # CPU-bound; CBMC is single-threaded per harness).
     runs-on: ubuntu-24.04
-    continue-on-error: true
+    # First nightly took 23 min (2026-12-11, incl. Kani install). 60 is ~2.5x.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
