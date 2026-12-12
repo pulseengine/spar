@@ -17,9 +17,12 @@ name: Kani (nightly)
 # control in ci-controls.toml proves the command goes red on a planted
 # failing harness.
 
-# One run per schedule tick; a run never cancels its predecessor.
+# A running run is never cancelled. The group is per workflow, so smithy's
+# slot dispatch and GitHub's late cron run queue, and the second skips.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_id }}
+  # One run at a time per workflow, never cancelled: smithy's slot dispatch
+  # and GitHub's late cron run queue behind each other, and the second skips.
+  group: ${{ github.workflow }}-nightly
   cancel-in-progress: false
 
 on:
@@ -27,6 +30,11 @@ on:
     # Daily 04:00 UTC
     - cron: "0 4 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if today (UTC) already has a successful run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,7 +44,30 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  once:
+    # Skips the rest of the run when today (UTC) already has a successful run
+    # of this workflow on main: smithy dispatches at the slot and GitHub's
+    # late cron must not run it twice. .github/actions/nightly-once.
+    name: Nightly once per UTC day
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.once.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions/nightly-once
+      - id: once
+        uses: ./.github/actions/nightly-once
+        with:
+          force: ${{ inputs.force || false }}
+
   kani:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     # No "(advisory)" marker: without continue-on-error the tick follows the
     # outcome. It is still not a required context (schedule-only workflow).
     name: Kani Bounded Model Checking (nightly)

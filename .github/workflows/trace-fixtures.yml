@@ -27,6 +27,11 @@ name: Trace-Topology Fixture Generation
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if today (UTC) already has a successful run
+        type: boolean
+        default: false
   schedule:
     # 02:30 UTC every day.
     - cron: "30 2 * * *"
@@ -98,8 +103,37 @@ env:
   # container anything on the host that the invoking user did not already have.
   PODMAN_CAPS: "CAP_MKNOD,CAP_DAC_READ_SEARCH"
 
+concurrency:
+  # One run at a time per workflow, never cancelled: smithy's slot dispatch
+  # and GitHub's late cron run queue behind each other, and the second skips.
+  group: ${{ github.workflow }}-nightly
+  cancel-in-progress: false
+
 jobs:
+  once:
+    # Skips the rest of the run when today (UTC) already has a successful run
+    # of this workflow on main: smithy dispatches at the slot and GitHub's
+    # late cron must not run it twice. .github/actions/nightly-once.
+    name: Nightly once per UTC day
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.once.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions/nightly-once
+      - id: once
+        uses: ./.github/actions/nightly-once
+        with:
+          force: ${{ inputs.force || false }}
+
   generate-fixtures:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Build guest + generate fixtures
     # `podman` constrains scheduling to a rootless-podman-capable runner
     # (runner9 at the moment).  KVM access is universal on the fleet, so

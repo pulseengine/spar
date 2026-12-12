@@ -14,19 +14,49 @@ on:
   schedule:
     - cron: "30 2 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if today (UTC) already has a successful run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: plant-controls
+  # One run at a time per workflow, never cancelled: smithy's slot dispatch
+  # and GitHub's late cron run queue behind each other, and the second skips.
+  group: ${{ github.workflow }}-nightly
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  once:
+    # Skips the rest of the run when today (UTC) already has a successful run
+    # of this workflow on main: smithy dispatches at the slot and GitHub's
+    # late cron must not run it twice. .github/actions/nightly-once.
+    name: Nightly once per UTC day
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.once.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions/nightly-once
+      - id: once
+        uses: ./.github/actions/nightly-once
+        with:
+          force: ${{ inputs.force || false }}
+
   format-checks:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Plant controls (Format)
     # Fail-closed form copied from witness: fork pull requests go to
     # GitHub-hosted runners (plant executes the manifest's run commands). This
@@ -44,6 +74,8 @@ jobs:
           only: claims-unledgered-overclaim claims-count-drift runner-guard-unguarded kani-ledger-unlisted
 
   verification:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Plant controls (Verification)
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60
@@ -65,6 +97,8 @@ jobs:
           only: weekly-red-step weekly-step-timeout verify-gate-release-scoped
 
   security-audit:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Plant controls (Security Audit)
     # The Security Audit job's runner: the self-hosted image cannot build
     # cargo-audit (see ci.yml).
@@ -84,6 +118,8 @@ jobs:
           only: lock-out-of-date audit-nested-advisory
 
   mutation-testing:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Plant controls (Mutation Testing)
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
@@ -103,6 +139,8 @@ jobs:
           only: mutants-survivor-in-diff
 
   kani:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Plant controls (Kani)
     # The Kani job's runner.
     runs-on: ubuntu-24.04
