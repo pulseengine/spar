@@ -99,7 +99,7 @@ jobs:
           echo "shard=$SHARD" >> $GITHUB_OUTPUT
           echo "shard_flag=$SHARD_FLAG" >> $GITHUB_OUTPUT
           echo "pkgs_flag=$PKGS_FLAG" >> $GITHUB_OUTPUT
-          echo "Effective: cargo mutants ${PKGS_FLAG:-(workspace)} $SHARD_FLAG --timeout 300 --jobs 8 --output mutants-out"
+          echo "Effective: cargo mutants ${PKGS_FLAG:-(workspace)} $SHARD_FLAG --timeout 300 --jobs 5 --output mutants-out"
 
       - name: Run cargo-mutants
         id: run
@@ -116,13 +116,25 @@ jobs:
         # tests/subcommand_help_exit.rs.
         # `|| true` so the report still uploads even when survivors exist;
         # the next step decides exit status from the missed.txt content.
+        #
+        # --jobs 5, down from 8: on 2026-12-13 (run 49127835327, shard 2/8)
+        # the runner "lost communication with the server" 1h48m in. Host data
+        # from the CI host's owner: the job's memory group reached its memory
+        # limit, the kernel swapped its pages out (swap 100% used while the
+        # host had free memory), and the runner's listener, which shares that
+        # group, was swapped out with them and stopped renewing the job.
+        # GitHub closed the job; the runner went on to 1369 of 1631 mutants
+        # and the report upload then failed with 403 "job is completed".
+        # Fewer parallel build/test jobs keep the sweep under the limit. At
+        # 5/8 of the parallelism a shard takes up to ~1.6x as long (4-5 h
+        # before, so up to ~8 h, inside timeout-minutes: 720).
         run: |
           set -o pipefail
           cargo mutants \
             ${{ steps.cfg.outputs.pkgs_flag }} \
             ${{ steps.cfg.outputs.shard_flag }} \
             --timeout 300 \
-            --jobs 8 \
+            --jobs 5 \
             --output mutants-out \
             --no-shuffle \
             || echo "cargo-mutants exited non-zero (survivors expected; see report)"
