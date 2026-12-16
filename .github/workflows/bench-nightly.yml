@@ -8,11 +8,15 @@ name: Bench Nightly
 # Scheduled at 03:30 UTC, offset from other nightly jobs (e.g. fuzzing)
 # so bench machines aren't contending for runner minutes.
 
-# Each scheduled run is independent baseline data — must complete and
-# never cancel its predecessor. Use a per-run group so two scheduled
-# runs never queue or cancel each other.
+# A running bench run is never cancelled (its baseline data must
+# complete). The group is per workflow, not per run, so smithy's slot
+# dispatch and GitHub's late cron run queue rather than overlap, and the
+# second one's `once` job skips it. GitHub keeps one pending run per group:
+# a third trigger replaces the pending one, never the running one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_id }}
+  # One run at a time per workflow, never cancelled: smithy's slot dispatch
+  # and GitHub's late cron run queue behind each other, and the second skips.
+  group: ${{ github.workflow }}-nightly
   cancel-in-progress: false
 
 on:
@@ -20,12 +24,40 @@ on:
     - cron: "30 3 * * *"
   # Allow manual triggering from the GitHub UI for ad-hoc baselines.
   workflow_dispatch:
+    inputs:
+      force:
+        description: Run even if today (UTC) already has a successful run
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  once:
+    # Skips the rest of the run when today (UTC) already has a successful run
+    # of this workflow on main: smithy dispatches at the slot and GitHub's
+    # late cron must not run it twice. .github/actions/nightly-once.
+    name: Nightly once per UTC day
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.once.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions/nightly-once
+      - id: once
+        uses: ./.github/actions/nightly-once
+        with:
+          force: ${{ inputs.force || false }}
+
   solver-benchmarks:
+    needs: once
+    if: needs.once.outputs.skip != 'true'
     name: Solver criterion nightly
     runs-on: ubuntu-24.04
     # Belt-and-braces ceiling. milp/worst_64 is gated at the source level
