@@ -387,11 +387,10 @@ fn compute_body_marshals_scalar_and_record_ports() {
     );
     // Both bridge directions are emitted for the record type.
     assert!(
-        src.contains(
-            "impl From<crate::dp_pkg::p::p_ports::SnapshotImpl> for crate::types::SnapshotImpl"
-        ) && src.contains(
-            "impl From<crate::types::SnapshotImpl> for crate::dp_pkg::p::p_ports::SnapshotImpl"
-        ),
+        src.contains("impl From<crate::dp_pkg::p::p_ports::Snapshot> for crate::types::Snapshot")
+            && src.contains(
+                "impl From<crate::types::Snapshot> for crate::dp_pkg::p::p_ports::Snapshot"
+            ),
         "both From directions for the record must be generated:\n{src}"
     );
     // The inter-thread threads (prod/cons) have NO marshalling — their only

@@ -2,7 +2,7 @@
 package dp-pkg:p;
 
 interface p-ports {
-    record snapshot-impl {
+    record snapshot {
         addr: u32,
         %flags: u8,
     }
@@ -10,8 +10,8 @@ interface p-ports {
 
     pin: func() -> word32;
     set-pout: func(val: word32);
-    psnap-in: func() -> snapshot-impl;
-    set-psnap-out: func(val: snapshot-impl);
+    psnap-in: func() -> snapshot;
+    set-psnap-out: func(val: snapshot);
 }
 
 world p-world {
