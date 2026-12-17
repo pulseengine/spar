@@ -30,7 +30,7 @@ wasmtime::component::bindgen!({
     path: "wit/dp.wit",
 });
 
-use dp_pkg::p::p_ports::{Host as PortsHost, SnapshotImpl};
+use dp_pkg::p::p_ports::{Host as PortsHost, Snapshot};
 
 /// Sentinel inputs the host feeds the component (non-zero, per-field distinct so a
 /// dead path or field-collapse cannot masquerade as success).
@@ -45,7 +45,7 @@ struct HostState {
     table: ResourceTable,
     wasi: WasiCtx,
     pout_received: u32,
-    psnap_received: SnapshotImpl,
+    psnap_received: Snapshot,
 }
 
 impl WasiView for HostState {
@@ -64,13 +64,13 @@ impl PortsHost for HostState {
     fn set_pout(&mut self, val: u32) {
         self.pout_received = val;
     }
-    fn psnap_in(&mut self) -> SnapshotImpl {
-        SnapshotImpl {
+    fn psnap_in(&mut self) -> Snapshot {
+        Snapshot {
             addr: SNAP_ADDR_INPUT,
             flags: SNAP_FLAGS_INPUT,
         }
     }
-    fn set_psnap_out(&mut self, val: SnapshotImpl) {
+    fn set_psnap_out(&mut self, val: Snapshot) {
         self.psnap_received = val;
     }
 }
@@ -150,7 +150,7 @@ fn main() -> Result<()> {
             wasi: WasiCtxBuilder::new().inherit_stdio().build(),
             // sentinel: distinct from every input.
             pout_received: 0,
-            psnap_received: SnapshotImpl { addr: 0, flags: 0 },
+            psnap_received: Snapshot { addr: 0, flags: 0 },
         },
     );
 

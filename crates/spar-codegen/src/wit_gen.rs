@@ -72,9 +72,11 @@ fn shape_wit_type(
                 "u8".to_string()
             }
         },
-        DataShape::Record { type_name, fields } => {
-            flatten_record(type_name, fields, out, seen, errors)
-        }
+        DataShape::Record {
+            type_name,
+            qualified,
+            fields,
+        } => flatten_record(type_name, qualified, fields, out, seen, errors),
         DataShape::Array { element, len } => {
             let elem = shape_wit_type(element, out, seen, errors);
             match len {
@@ -102,6 +104,7 @@ fn shape_wit_type(
 /// (the user-chosen no_alloc hard-error policy). REQ-CODEGEN-WIT-RECORDS-001 (#319).
 fn flatten_record(
     type_name: &str,
+    qualified: &str,
     fields: &[DataField],
     out: &mut Vec<RecordDef>,
     seen: &mut std::collections::BTreeSet<String>,
@@ -118,15 +121,16 @@ fn flatten_record(
             DataShape::Scalar { bytes, kind } => match scalar_wit(*bytes, *kind) {
                 Some(w) => rows.push((wit_ident(field), w.to_string())),
                 None => errors.push(format!(
-                    "record `{type_name}` field `{field}`: {bytes}-byte {kind:?} has no \
+                    "record `{qualified}` field `{field}`: {bytes}-byte {kind:?} has no \
                      no_alloc WIT scalar (int 1/2/4/8, float 4/8 only)"
                 )),
             },
             DataShape::Record {
                 type_name: nested_tn,
+                qualified: nested_q,
                 fields: nested_fields,
             } => {
-                let nested = flatten_record(nested_tn, nested_fields, out, seen, errors);
+                let nested = flatten_record(nested_tn, nested_q, nested_fields, out, seen, errors);
                 rows.push((wit_ident(field), nested));
             }
             DataShape::Array { .. } => {
@@ -134,7 +138,7 @@ fn flatten_record(
                 rows.push((wit_ident(field), wit_ty));
             }
             DataShape::Opaque => errors.push(format!(
-                "record `{type_name}` field `{field}`: type declares no Data_Size and has no \
+                "record `{qualified}` field `{field}`: type declares no Data_Size and has no \
                  fields — it cannot be encoded without heap allocation"
             )),
         }
@@ -143,6 +147,216 @@ fn flatten_record(
     // dependency-first.
     out.push((wit_name.clone(), rows));
     wit_name
+}
+
+/// The WIT name of every record one process's interface uses (#709 item 1c),
+/// keyed by the record's qualified classifier (`Pkg::Type.Impl`). The value
+/// is the text the generators turn into names: [`wit_ident`] for WIT and
+/// `to_pascal_case` for the Rust struct, which is the name wit-bindgen derives
+/// from that WIT name.
+///
+/// A record is named by its data type alone (`vec3` for `Nav::Vec3.Impl`).
+/// When the interface uses several implementations of one data type, each is
+/// named by type and implementation (`msg-left-turn`, `msg-right-turn`), so
+/// adding a second implementation renames the first.
+#[derive(Debug, Default)]
+pub(crate) struct RecordNames(BTreeMap<String, String>);
+
+impl RecordNames {
+    /// `shape` with every record, nested ones included, renamed to its
+    /// interface name. A record this map does not know keeps its name.
+    pub(crate) fn apply(&self, shape: DataShape) -> DataShape {
+        match shape {
+            DataShape::Record {
+                type_name,
+                qualified,
+                fields,
+            } => DataShape::Record {
+                type_name: self.0.get(&qualified).cloned().unwrap_or(type_name),
+                fields: fields
+                    .into_iter()
+                    .map(|f| DataField {
+                        name: f.name,
+                        shape: self.apply(f.shape),
+                    })
+                    .collect(),
+                qualified,
+            },
+            DataShape::Array { element, len } => DataShape::Array {
+                element: Box::new(self.apply(*element)),
+                len,
+            },
+            other => other,
+        }
+    }
+}
+
+/// Name the records of a process's interface, or refuse the process when a
+/// WIT name would be declared twice (#709 item 1c). The records are those of
+/// the process's ports and of its child threads' ports, because the Rust
+/// `types` module collects them from thread ports; this runs for
+/// `--format rust` as well, since the Rust structs carry the same names.
+///
+/// Refused: one data type name declared in two packages (`Geo::Vec3` and
+/// `Nav::Vec3`); a type-and-implementation name that equals another record's
+/// name; a record name that equals the alias a port typed by a bare data type
+/// declares. Merging any of them would give one the other's fields.
+pub(crate) fn record_names(
+    inst: &SystemInstance,
+    scope: &GlobalScope,
+    proc_idx: ComponentInstanceIdx,
+) -> Result<RecordNames, crate::CodegenError> {
+    let comp = inst.component(proc_idx);
+    // qualified -> data type name, for every record reachable from a port.
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
+    for &fi in &comp.features {
+        let Some(cref) = inst.features[fi].classifier.as_ref() else {
+            continue;
+        };
+        let shape = scope.resolve_data_shape(&comp.package, cref);
+        if !matches!(shape, DataShape::Record { .. }) {
+            aliases.insert(wit_ident(&cref.to_string()), cref.to_string());
+        }
+        collect_records(&shape, &mut found);
+    }
+    for &child_idx in &comp.children {
+        let child = inst.component(child_idx);
+        if child.category != ComponentCategory::Thread {
+            continue;
+        }
+        for &fi in &child.features {
+            if let Some(cref) = inst.features[fi].classifier.as_ref() {
+                collect_records(&scope.resolve_data_shape(&child.package, cref), &mut found);
+            }
+        }
+    }
+
+    let mut errors: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // Group by the WIT name of the data type. BTreeMap order keeps every
+    // message independent of port order.
+    let mut by_type: BTreeMap<String, Vec<(&String, &String)>> = BTreeMap::new();
+    for (qualified, type_name) in &found {
+        by_type
+            .entry(wit_ident(type_name))
+            .or_default()
+            .push((qualified, type_name));
+    }
+    let mut names = RecordNames::default();
+    for (wit_name, members) in &by_type {
+        if let [(qualified, type_name)] = members.as_slice() {
+            names.0.insert((*qualified).clone(), (*type_name).clone());
+            continue;
+        }
+        let packages: std::collections::BTreeSet<&str> = members
+            .iter()
+            .map(|(q, t)| split_qualified(q, t).0)
+            .collect();
+        if packages.len() > 1 {
+            let list: Vec<String> = members.iter().map(|(q, _)| format!("`{q}`")).collect();
+            errors.insert(format!(
+                "{} would all be WIT record `{wit_name}`: a record is named without its \
+                 package, so rename the data type in one of the packages",
+                list.join(", ")
+            ));
+            continue;
+        }
+        for (qualified, type_name) in members {
+            let implementation = split_qualified(qualified, type_name).1;
+            names.0.insert(
+                (*qualified).clone(),
+                format!("{type_name}.{implementation}"),
+            );
+        }
+    }
+
+    // A type-and-implementation name can still equal another record's name
+    // (`Msg.Left_Turn` and a data type `Msg_Left_Turn`).
+    let mut by_name: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for (qualified, name) in &names.0 {
+        by_name.entry(wit_ident(name)).or_default().push(qualified);
+    }
+    for (wit_name, claimants) in &by_name {
+        if claimants.len() > 1 {
+            let list: Vec<String> = claimants.iter().map(|q| format!("`{q}`")).collect();
+            errors.insert(format!(
+                "{} would all be WIT record `{wit_name}`: rename one of the data types",
+                list.join(", ")
+            ));
+        }
+    }
+    for (name, classifier) in &aliases {
+        if let Some(claimants) = by_name.get(name) {
+            errors.insert(format!(
+                "port type `{classifier}` and record `{}` would both declare WIT type `{name}`",
+                claimants[0]
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(names)
+    } else {
+        Err(crate::CodegenError {
+            errors: errors.into_iter().collect(),
+        })
+    }
+}
+
+/// Every record in `shape`, nested ones included, as qualified -> type name.
+fn collect_records(shape: &DataShape, found: &mut BTreeMap<String, String>) {
+    match shape {
+        DataShape::Record {
+            type_name,
+            qualified,
+            fields,
+        } => {
+            if found.insert(qualified.clone(), type_name.clone()).is_none() {
+                for f in fields {
+                    collect_records(&f.shape, found);
+                }
+            }
+        }
+        DataShape::Array { element, .. } => collect_records(element, found),
+        DataShape::Scalar { .. } | DataShape::Opaque => {}
+    }
+}
+
+/// Split `Pkg::Type.Impl` into (`Pkg`, `Impl`), given the type name. The
+/// resolver builds `qualified` as `{package}::{type}.{impl}`, and a package
+/// name may itself contain `::`.
+fn split_qualified<'a>(qualified: &'a str, type_name: &str) -> (&'a str, &'a str) {
+    let (package, rest) = qualified.rsplit_once("::").unwrap_or(("", qualified));
+    let implementation = rest
+        .get(type_name.len()..)
+        .and_then(|r| r.strip_prefix('.'))
+        .unwrap_or(rest);
+    (package, implementation)
+}
+
+/// Resolve `cref` as component `comp_idx` sees it, with its records named as
+/// the enclosing process's interface names them. A component outside any
+/// process, or a process whose names are refused (generation stops on that
+/// error before any caller here runs), keeps the resolver's names.
+pub(crate) fn named_shape(
+    inst: &SystemInstance,
+    scope: &GlobalScope,
+    comp_idx: ComponentInstanceIdx,
+    cref: &ClassifierRef,
+) -> DataShape {
+    let comp = inst.component(comp_idx);
+    let shape = scope.resolve_data_shape(&comp.package, cref);
+    let mut at = Some(comp_idx);
+    while let Some(idx) = at {
+        let c = inst.component(idx);
+        if c.category == ComponentCategory::Process {
+            return match record_names(inst, scope, idx) {
+                Ok(names) => names.apply(shape),
+                Err(_) => shape,
+            };
+        }
+        at = c.parent;
+    }
+    shape
 }
 
 /// Generate a WIT file for a process instance.
@@ -156,6 +370,7 @@ pub fn generate_wit(
     scope: &GlobalScope,
     proc_idx: ComponentInstanceIdx,
 ) -> Result<GeneratedFile, crate::CodegenError> {
+    let names = record_names(inst, scope, proc_idx)?;
     let comp = inst.component(proc_idx);
     // By instance path when another process shares this name (#543).
     let name = crate::naming::process_names(inst, proc_idx).wit_name;
@@ -201,13 +416,22 @@ pub fn generate_wit(
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut aliases: Vec<(String, String)> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    // The WIT type each port names: a record's own name (#709 item 1c), or
+    // the alias keyed by the reference text.
+    let mut port_types: BTreeMap<String, String> = BTreeMap::new();
     for (ty, cref) in &referenced {
-        match scope.resolve_data_shape(&comp.package, cref) {
+        match names.apply(scope.resolve_data_shape(&comp.package, cref)) {
             // A record (and its nested records, transitively) — refuse on any
             // non-encodable field.
-            DataShape::Record { type_name, fields } => {
+            DataShape::Record {
+                type_name,
+                qualified,
+                fields,
+            } => {
+                port_types.insert(ty.clone(), wit_ident(&type_name));
                 flatten_record(
                     &type_name,
+                    &qualified,
                     &fields,
                     &mut record_defs,
                     &mut seen,
@@ -227,6 +451,9 @@ pub fn generate_wit(
             }
             DataShape::Opaque => aliases.push((ty.clone(), DEFAULT_WIT_TYPE.to_string())),
         }
+    }
+    for (alias, _) in &aliases {
+        port_types.insert(alias.clone(), alias.clone());
     }
     if !errors.is_empty() {
         return Err(crate::CodegenError { errors });
@@ -253,7 +480,10 @@ pub fn generate_wit(
         let type_name = feat
             .classifier
             .as_ref()
-            .map(|c| wit_ident(&c.to_string()))
+            .map(|c| {
+                let key = wit_ident(&c.to_string());
+                port_types.get(&key).cloned().unwrap_or(key)
+            })
             .unwrap_or_else(|| DEFAULT_WIT_TYPE.to_string());
 
         match feat.kind {
@@ -690,9 +920,9 @@ end RecPkg;
             "data implementation must NOT degrade to list<u8>:\n{body}"
         );
         // Must emit a typed record (name kebab-cased with PascalCase boundaries
-        // preserved: EepromSnapshot.Impl -> eeprom-snapshot-impl).
+        // preserved: EepromSnapshot.Impl -> eeprom-snapshot, #709 item 1c).
         assert!(
-            body.contains("record eeprom-snapshot-impl {"),
+            body.contains("record eeprom-snapshot {"),
             "expected a WIT record for EepromSnapshot.Impl:\n{body}"
         );
         // One typed field per scalar subcomponent (4B->u32, 4B->u32, 1B->u8).
@@ -1112,8 +1342,8 @@ end NestPkg;
 
         // Inner record with its scalar fields…
         assert!(
-            body.contains("record header-impl {"),
-            "expected nested record `header-impl`:\n{body}"
+            body.contains("record header {"),
+            "expected nested record `header`:\n{body}"
         );
         for field in ["hi: u16", "lo: u8"] {
             assert!(
@@ -1123,11 +1353,11 @@ end NestPkg;
         }
         // …and the outer record referencing it by type name (not list<u8>).
         assert!(
-            body.contains("record packet-impl {"),
-            "expected outer record `packet-impl`:\n{body}"
+            body.contains("record packet {"),
+            "expected outer record `packet`:\n{body}"
         );
         assert!(
-            body.contains("head: header-impl"),
+            body.contains("head: header"),
             "outer record must reference the nested record by name:\n{body}"
         );
         assert!(
@@ -1141,8 +1371,8 @@ end NestPkg;
 
         // The nested record must be declared BEFORE the outer that references it,
         // and the whole thing must bind under wit-parser.
-        let inner_at = body.find("record header-impl").unwrap();
-        let outer_at = body.find("record packet-impl").unwrap();
+        let inner_at = body.find("record header").unwrap();
+        let outer_at = body.find("record packet").unwrap();
         assert!(
             inner_at < outer_at,
             "nested record must be emitted dependency-first:\n{body}"
@@ -1403,8 +1633,8 @@ end RecArrPkg;
             .join("\n");
 
         assert!(
-            body.contains("record frame-impl {"),
-            "expected record `frame-impl`:\n{body}"
+            body.contains("record frame {"),
+            "expected record `frame`:\n{body}"
         );
         assert!(
             body.contains("seq: u32"),

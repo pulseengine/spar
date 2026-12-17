@@ -38,11 +38,15 @@ pub enum DataShape {
     /// numeric representation (signed / unsigned / float).
     Scalar { bytes: u64, kind: ScalarKind },
     /// A `data implementation` decomposed into named fields (→ WIT record).
-    /// `type_name` is the source classifier string (e.g. `Packet.Impl`) so
-    /// codegen can name a nested record consistently; `fields` are in
-    /// declaration order, each shape resolved recursively.
+    /// `type_name` is the name of the data type the implementation realizes
+    /// (`Packet` for `Packet.Impl`, however it was referenced), which codegen
+    /// uses as the record's name. `qualified` is the resolved implementation's
+    /// identity (`Pkg::Packet.Impl`), so codegen can tell one classifier
+    /// referenced two ways from two classifiers with one name (#709 item 1c).
+    /// `fields` are in declaration order, each shape resolved recursively.
     Record {
         type_name: String,
+        qualified: String,
         fields: Vec<DataField>,
     },
     /// A `data` classifier whose Data Modeling Annex `Data_Representation` is
@@ -436,7 +440,8 @@ impl GlobalScope {
                 });
             }
             return DataShape::Record {
-                type_name: classifier.to_string(),
+                type_name: ci.type_name.to_string(),
+                qualified: format!("{package}::{}.{}", ci.type_name, ci.impl_name),
                 fields,
             };
         }

@@ -3033,6 +3033,22 @@ artifacts:
       timestamp: 2026-12-10T14:30:00Z
     release: v0.51.0
 
+  - id: REQ-CODEGEN-WIT-RECORD-NAME-001
+    type: requirement
+    title: A generated WIT record and its Rust struct shall be named by the data type's resolved classifier, with the implementation added only when one interface uses several implementations of that type
+    status: implemented
+    description: |-
+      Refs #709 (item 1c). Up to v0.50.0 a record was named by the text of the feature's classifier reference. Two ports typed Nav::Vec3.Impl and Geo::Vec3.Impl both became WIT record vec3-impl, one silently replacing the other, and the Rust side named structs from the same text, so 102 of 730 structs in the changed corpus files had a `::` in the name (PapaTypes::tableauGeneric) and do not compile. IMPLEMENTED: DataShape::Record carries the resolved classifier (package::type.impl) beside the data type name. wit_gen::record_names computes one name per record for each process interface, threads included: a record takes its data type's name; several implementations of one type from one package each take type.impl (Msg.Left_Turn -> msg-left-turn, MsgLeftTurn), the naming the owner chose on 2026-12-16; codegen refuses one type name from two packages, a suffixed name equal to another record's name, and a record and a port alias with one WIT name, naming each classifier. rust_gen takes the same names through named_shape, so the WIT record and the wit-bindgen struct agree. A refused record field names its record by classifier. ORACLE: crates/spar-codegen/tests/record_identity.rs, 11 cases (resolved-classifier naming; a two-package clash refused in every format; two implementations named by implementation, the others keeping the type name; the suffix decided per interface; a suffix colliding with another record refused; a record/alias clash refused; a thread-port clash refused for Rust; refused fields named by classifier; the clash error identical in either port order; a thread takes its process interface's names; an inter-thread buffer takes its source port's type). MUTANTS (in-diff, workspace tests, merge-queue CI): 44 tested, 33 caught, 9 unviable, 2 missed: named_shape stopping at the thread instead of its process, and interthread_buffer_type matching the wrong source feature. The last two cases were added for them, and each fails on its hand-applied mutant. A local run had counted both as caught, one only through an unrelated doctest failure. CORPUS: spar codegen --format both on the 1528 system roots in test-data, main (8a685d8) vs this change: no exit code changes (11 roots that timed out under load exit 0 on both when rerun alone; PerceptionSystem::PerceptionSys.Impl timed out on main's run). 399 .rs and 13 .wit files differ in their record names; all 26 WIT files parse with wasm-tools on both sides. Structs in the changed files go from 730 (102 with `::`) to 723 (none). 228 refusal lines change only in naming the record by classifier, and none are added or removed. The 6 roots with several implementations of one type (Messages::Msg.Left_Turn/Right_Turn, ULB_Device_Types::STANAG_4586_message) no longer clash; they still refuse on unsized fields, as they do on main.
+    tags: [codegen, wit, data-model, aadl, defect]
+    links:
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-RECORDS-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-17T01:00:00Z
+    release: v0.51.0
+
   - id: REQ-CODEGEN-WIT-EXTENDS-001
     type: requirement
     title: A data type's Data Modeling Annex properties shall be inherited through extends when codegen resolves its WIT shape

@@ -5,7 +5,6 @@
 
 use spar_hir_def::instance::{ComponentInstanceIdx, SystemInstance};
 use spar_hir_def::item_tree::{ComponentCategory, Direction, FeatureKind};
-use spar_hir_def::name::ClassifierRef;
 use spar_hir_def::resolver::{DataField, DataShape, GlobalScope, ScalarKind};
 
 use crate::{GeneratedFile, extract_timing, format_time_ps, sanitize_ident, to_pascal_case};
@@ -220,8 +219,6 @@ pub fn generate_rust_component(
     let comp = inst.component(thread_idx);
     let name = sanitize_ident(comp.name.as_str());
     let struct_name = to_pascal_case(comp.name.as_str());
-    let pkg = &comp.package;
-
     let (period, deadline, wcet) = extract_timing(inst, thread_idx);
 
     let props = inst.properties_for(thread_idx);
@@ -267,7 +264,12 @@ pub fn generate_rust_component(
     for &fi in &comp.features {
         let feat = &inst.features[fi];
         let feat_name = sanitize_ident(feat.name.as_str());
-        let rust_type = feature_to_rust_type(feat.kind, &feat.classifier, scope, pkg);
+        let rust_type = feature_to_rust_type(
+            feat.kind,
+            feat.classifier
+                .as_ref()
+                .map(|c| crate::wit_gen::named_shape(inst, scope, thread_idx, c)),
+        );
 
         let dir_comment = match feat.direction {
             Some(Direction::In) => "in",
@@ -631,12 +633,15 @@ fn marshalling_for_thread(
         let fn_base = crate::wit_gen::wit_ident(&route.boundary_feature).replace('-', "_");
 
         // Records marshal through `.into()`; scalars/opaque marshal directly.
-        let record_shape = feat.classifier.as_ref().and_then(|c| {
-            match scope.resolve_data_shape(&thread.package, c) {
-                DataShape::Record { type_name, fields } => Some((type_name, fields)),
-                _ => None,
-            }
-        });
+        let record_shape =
+            feat.classifier.as_ref().and_then(|c| {
+                match crate::wit_gen::named_shape(inst, scope, thread_idx, c) {
+                    DataShape::Record {
+                        type_name, fields, ..
+                    } => Some((type_name, fields)),
+                    _ => None,
+                }
+            });
         let conv_in = if record_shape.is_some() {
             ".into()"
         } else {
@@ -682,7 +687,12 @@ fn interthread_buffer_type(
         for &fi in &child.features {
             let feat = &inst.features[fi];
             if feat.name.as_str() == route.src_feature {
-                return feature_to_rust_type(feat.kind, &feat.classifier, scope, &child.package);
+                return feature_to_rust_type(
+                    feat.kind,
+                    feat.classifier
+                        .as_ref()
+                        .map(|c| crate::wit_gen::named_shape(inst, scope, child_idx, c)),
+                );
             }
         }
     }
@@ -706,6 +716,7 @@ fn collect_bridge_records(
         if let DataShape::Record {
             type_name: nt,
             fields: nf,
+            ..
         } = &f.shape
         {
             collect_bridge_records(nt, nf, out, seen);
@@ -755,15 +766,10 @@ fn record_bridge(boundary_path: &str, type_name: &str, fields: &[DataField]) -> 
 /// is resolved through `scope` to its [`DataShape`] so the port type is a real,
 /// defined type — a scalar, a `crate::types` record struct, or `Vec<u8>` — rather
 /// than the undefined PascalCase name the old mapping produced (#319 item 3).
-fn feature_to_rust_type(
-    kind: FeatureKind,
-    classifier: &Option<ClassifierRef>,
-    scope: &GlobalScope,
-    package: &spar_hir_def::name::Name,
-) -> String {
-    let base_type = classifier
+fn feature_to_rust_type(kind: FeatureKind, shape: Option<DataShape>) -> String {
+    let base_type = shape
         .as_ref()
-        .map(|c| data_shape_to_rust_type(&scope.resolve_data_shape(package, c)))
+        .map(data_shape_to_rust_type)
         .unwrap_or_else(|| "Vec<u8>".to_string());
 
     match kind {
@@ -799,8 +805,9 @@ pub fn generate_types_module(
         for &fi in &child.features {
             let feat = &inst.features[fi];
             if let Some(cref) = feat.classifier.as_ref()
-                && let DataShape::Record { type_name, fields } =
-                    scope.resolve_data_shape(&child.package, cref)
+                && let DataShape::Record {
+                    type_name, fields, ..
+                } = crate::wit_gen::named_shape(inst, scope, child_idx, cref)
             {
                 flatten_record_rust(&type_name, &fields, &mut structs, &mut seen);
             }
@@ -856,6 +863,7 @@ fn flatten_record_rust(
         if let DataShape::Record {
             type_name: nt,
             fields: nf,
+            ..
         } = inner
         {
             flatten_record_rust(nt, nf, out, seen);
@@ -890,21 +898,10 @@ mod tests {
 
     #[test]
     fn feature_rust_type_mapping() {
-        // No classifier → scope is not consulted; an empty scope is fine.
-        let scope = GlobalScope::from_trees(
-            Vec::<std::sync::Arc<spar_hir_def::item_tree::ItemTree>>::new(),
-        );
-        let pkg = spar_hir_def::name::Name::new("Pkg");
+        assert_eq!(feature_to_rust_type(FeatureKind::EventPort, None), "bool");
+        assert_eq!(feature_to_rust_type(FeatureKind::DataPort, None), "Vec<u8>");
         assert_eq!(
-            feature_to_rust_type(FeatureKind::EventPort, &None, &scope, &pkg),
-            "bool"
-        );
-        assert_eq!(
-            feature_to_rust_type(FeatureKind::DataPort, &None, &scope, &pkg),
-            "Vec<u8>"
-        );
-        assert_eq!(
-            feature_to_rust_type(FeatureKind::EventDataPort, &None, &scope, &pkg),
+            feature_to_rust_type(FeatureKind::EventDataPort, None),
             "Option<Vec<u8>>"
         );
     }
@@ -934,10 +931,11 @@ mod tests {
         );
         assert_eq!(
             data_shape_to_rust_type(&DataShape::Record {
-                type_name: "Packet.Impl".to_string(),
+                type_name: "Packet".to_string(),
+                qualified: "P::Packet.Impl".to_string(),
                 fields: vec![]
             }),
-            "crate::types::PacketImpl"
+            "crate::types::Packet"
         );
         assert_eq!(data_shape_to_rust_type(&DataShape::Opaque), "Vec<u8>");
         // Non-power-of-two scalar has no no_alloc Rust primitive → Vec<u8>.
@@ -981,6 +979,7 @@ mod tests {
             data_shape_to_rust_type(&DataShape::Array {
                 element: Box::new(DataShape::Record {
                     type_name: "Nav".to_string(),
+                    qualified: "P::Nav.Impl".to_string(),
                     fields: vec![]
                 }),
                 len: Some(4)
@@ -1017,6 +1016,7 @@ mod tests {
             shape: DataShape::Array {
                 element: Box::new(DataShape::Record {
                     type_name: "Inner".to_string(),
+                    qualified: "P::Inner.Impl".to_string(),
                     fields: vec![inner],
                 }),
                 len: Some(8),

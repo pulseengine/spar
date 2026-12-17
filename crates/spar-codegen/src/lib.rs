@@ -463,6 +463,11 @@ pub fn generate(
 
     // Generate Rust files
     if config.format == OutputFormat::Rust || config.format == OutputFormat::Both {
+        // The Rust structs carry the WIT record names, so a name two
+        // classifiers claim is refused here too (#709 item 1c).
+        for &(idx, _comp) in &processes {
+            wit_gen::record_names(inst, scope, idx)?;
+        }
         for &(idx, _comp) in &threads {
             files.push((
                 rust_gen::generate_rust_component(inst, scope, idx),
