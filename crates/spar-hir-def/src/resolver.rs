@@ -499,12 +499,11 @@ impl GlobalScope {
         for pa in chain {
             let pn = pa.name.property_name.as_str();
             if pn.eq_ignore_ascii_case("Data_Representation") {
-                is_enum.get_or_insert_with(|| match &pa.typed_value {
-                    Some(PropertyExpr::Enum(n)) => n.as_str().eq_ignore_ascii_case("Enum"),
-                    _ => {
-                        let v = pa.value.rsplit("::").next().unwrap_or(&pa.value);
-                        v.trim().eq_ignore_ascii_case("Enum")
-                    }
+                // The value text holds the same literal as a typed `Enum`
+                // value, so one match on its last path segment covers both.
+                is_enum.get_or_insert_with(|| {
+                    let v = pa.value.rsplit("::").next().unwrap_or(&pa.value);
+                    v.trim().eq_ignore_ascii_case("Enum")
                 });
             } else if pn.eq_ignore_ascii_case("Enumerators") {
                 cases.get_or_insert_with(|| {
