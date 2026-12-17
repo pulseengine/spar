@@ -464,3 +464,131 @@ fn a_clash_error_reads_the_same_whichever_port_comes_first() {
         assert!(msg.contains(expected), "expected `{expected}` in:\n{msg}");
     }
 }
+
+/// Names come from the process interface, not from one thread's ports. The
+/// process uses `Msg.A` and `Msg.B`, so both carry the implementation; the
+/// thread uses only `Msg.A` and its Rust type must still be `MsgA`, the
+/// struct wit-bindgen derives from `msg-a`.
+// rivet: verifies REQ-CODEGEN-WIT-RECORD-NAME-001
+#[test]
+fn a_thread_takes_its_process_interface_names() {
+    let model = r#"package Nav
+public
+  with Base_Types;
+    data Msg
+    end Msg;
+    data implementation Msg.A
+        subcomponents
+            x: data Base_Types::Unsigned_8;
+    end Msg.A;
+    data implementation Msg.B
+        subcomponents
+            y: data Base_Types::Unsigned_16;
+    end Msg.B;
+    thread Worker
+        features
+            a: in data port Msg.A;
+    end Worker;
+    thread implementation Worker.Impl
+    end Worker.Impl;
+    process Ctrl
+        features
+            a: in data port Msg.A;
+            b: in data port Msg.B;
+    end Ctrl;
+    process implementation Ctrl.Impl
+        subcomponents
+            w: thread Worker.Impl;
+        connections
+            c: port a -> w.a;
+    end Ctrl.Impl;
+    system Top
+    end Top;
+    system implementation Top.Impl
+        subcomponents
+            ctrl: process Ctrl.Impl;
+    end Top.Impl;
+end Nav;
+"#;
+    let out = run(&[("nav.aadl", model)], "Nav", OutputFormat::Both).expect("codegen succeeds");
+    let wit = file(&out, ".wit");
+    assert!(wit.contains("record msg-a {"), "{wit}");
+    assert!(wit.contains("record msg-b {"), "{wit}");
+    let types = file(&out, "src/types.rs");
+    assert!(types.contains("pub struct MsgA {"), "{types}");
+    assert!(!types.contains("pub struct Msg {"), "{types}");
+    let rust: String = out
+        .files
+        .iter()
+        .filter(|f| f.path.ends_with(".rs"))
+        .map(|f| f.content.as_str())
+        .collect();
+    assert!(rust.contains("crate::types::MsgA"), "{rust}");
+    assert!(!rust.contains("crate::types::Msg,"), "{rust}");
+    assert!(!rust.contains("crate::types::Msg>"), "{rust}");
+}
+
+/// An inter-thread buffer has the type of the connected source port, not of
+/// another port on the same thread.
+// rivet: verifies REQ-CODEGEN-WIT-RECORD-NAME-001
+#[test]
+fn an_interthread_buffer_takes_the_source_port_type() {
+    let model = r#"package Nav
+public
+  with Base_Types;
+    data Msg
+    end Msg;
+    data implementation Msg.Impl
+        subcomponents
+            x: data Base_Types::Unsigned_32;
+    end Msg.Impl;
+    thread Producer
+        features
+            pin: in data port Base_Types::Unsigned_8;
+            pout: out data port Msg.Impl;
+    end Producer;
+    thread implementation Producer.Impl
+    end Producer.Impl;
+    thread Consumer
+        features
+            cin: in data port Msg.Impl;
+    end Consumer;
+    thread implementation Consumer.Impl
+    end Consumer.Impl;
+    process Ctrl
+        features
+            src: in data port Base_Types::Unsigned_8;
+    end Ctrl;
+    process implementation Ctrl.Impl
+        subcomponents
+            p: thread Producer.Impl;
+            c: thread Consumer.Impl;
+        connections
+            k1: port src -> p.pin;
+            k2: port p.pout -> c.cin;
+    end Ctrl.Impl;
+    system Top
+    end Top;
+    system implementation Top.Impl
+        subcomponents
+            ctrl: process Ctrl.Impl;
+    end Top.Impl;
+end Nav;
+"#;
+    let out = run(&[("nav.aadl", model)], "Nav", OutputFormat::Both).expect("codegen succeeds");
+    let lib = out
+        .files
+        .iter()
+        .find(|f| f.content.contains("ITB_P_POUT__C_CIN"))
+        .map(|f| f.content.as_str())
+        .unwrap_or_else(|| {
+            panic!(
+                "no inter-thread buffer: {:?}",
+                out.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        lib.contains("static ITB_P_POUT__C_CIN: std::cell::RefCell<crate::types::Msg>"),
+        "{lib}"
+    );
+}
