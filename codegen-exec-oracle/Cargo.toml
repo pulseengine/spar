@@ -24,7 +24,7 @@ anyhow = "1"
 # (RUSTSEC-2025-0057, unmaintained); this oracle never sets a
 # ProfilingStrategy.
 # Keep this list in sync with wasmtime's `default` on every wasmtime bump.
-wasmtime = { version = "51.0.1", default-features = false, features = [
+wasmtime = { version = "51.0.2", default-features = false, features = [
     "anyhow",
     "async",
     "backtrace",
@@ -50,7 +50,7 @@ wasmtime = { version = "51.0.1", default-features = false, features = [
     "compile-time-builtins",
     "wit-parser",
 ] }
-wasmtime-wasi = "51.0.1"
+wasmtime-wasi = "51.0.2"
 
 spar-codegen = { path = "../crates/spar-codegen" }
 spar-hir-def = { path = "../crates/spar-hir-def" }
