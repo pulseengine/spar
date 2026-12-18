@@ -126,6 +126,9 @@ fn shape_wit_type(
                 None => format!("list<{elem}>"),
             }
         }
+        DataShape::Option(inner) => {
+            format!("option<{}>", shape_wit_type(inner, out, seen, errors))
+        }
         DataShape::Opaque => {
             errors.push(
                 "array element type declares no Data_Size and has no fields — it cannot be \
@@ -175,7 +178,7 @@ fn flatten_record(
                 let nested = flatten_record(nested_tn, nested_q, nested_fields, out, seen, errors);
                 rows.push((wit_ident(field), nested));
             }
-            DataShape::Array { .. } | DataShape::Enum { .. } => {
+            DataShape::Array { .. } | DataShape::Enum { .. } | DataShape::Option(_) => {
                 let wit_ty = shape_wit_type(&f.shape, out, seen, errors);
                 rows.push((wit_ident(field), wit_ty));
             }
@@ -237,6 +240,7 @@ impl RecordNames {
                 element: Box::new(self.apply(*element)),
                 len,
             },
+            DataShape::Option(inner) => DataShape::Option(Box::new(self.apply(*inner))),
             other => other,
         }
     }
@@ -406,7 +410,9 @@ fn collect_records(
             found.insert(qualified.clone(), type_name.clone());
             enums.insert(qualified.clone());
         }
-        DataShape::Array { element, .. } => collect_records(element, found, enums),
+        DataShape::Array { element, .. } | DataShape::Option(element) => {
+            collect_records(element, found, enums)
+        }
         DataShape::Scalar { .. } | DataShape::Opaque => {}
     }
 }
@@ -550,7 +556,7 @@ pub fn generate_wit(
             // An Array data type aliases to a `list<T[, N]>` (fixed-size when the
             // Dimension is known — bounded, no `cabi_realloc`). Any nested record
             // element is emitted into `record_defs` first. #345.
-            shape @ DataShape::Array { .. } => {
+            shape @ (DataShape::Array { .. } | DataShape::Option(_)) => {
                 let wit_ty = shape_wit_type(&shape, &mut record_defs, &mut seen, &mut errors);
                 aliases.push((ty.clone(), wit_ty));
             }

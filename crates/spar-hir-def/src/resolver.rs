@@ -67,6 +67,10 @@ pub enum DataShape {
         qualified: String,
         cases: Vec<String>,
     },
+    /// A record field whose subcomponent carries `Wit::Optional => true`: the
+    /// field may be absent (→ a WIT `option<T>`, a Rust `Option<T>`). Fixed
+    /// size, so the no-heap rule holds. #709 item 1e.
+    Option(Box<DataShape>),
     /// A `data` classifier with neither a `Data_Size` nor subcomponents, or one
     /// that does not resolve — opaque (codegen keeps its legacy handling).
     Opaque,
@@ -443,6 +447,11 @@ impl GlobalScope {
                     Some(cref) => self.resolve_data_shape(package, cref),
                     None => DataShape::Opaque,
                 };
+                let shape = if Self::wit_optional(tree, ci, sub) {
+                    DataShape::Option(Box::new(shape))
+                } else {
+                    shape
+                };
                 fields.push(DataField {
                     name: sub.name.clone(),
                     shape,
@@ -477,6 +486,50 @@ impl GlobalScope {
             return array;
         }
         DataShape::Opaque
+    }
+
+    /// Whether a record field is optional: `Wit::Optional => true` on the
+    /// subcomponent itself, or in the data implementation's properties with
+    /// `applies to` that subcomponent. The subcomponent's own association
+    /// wins, as in AADL. #709 item 1e.
+    fn wit_optional(
+        tree: &ItemTree,
+        ci: &crate::item_tree::ComponentImplItem,
+        sub: &crate::item_tree::SubcomponentItem,
+    ) -> bool {
+        let is_optional = |pa: &crate::item_tree::PropertyAssociationItem| {
+            pa.name
+                .property_name
+                .as_str()
+                .eq_ignore_ascii_case("Optional")
+                && pa
+                    .name
+                    .property_set
+                    .as_ref()
+                    .is_some_and(|s| s.as_str().eq_ignore_ascii_case("Wit"))
+        };
+        let value = |pa: &crate::item_tree::PropertyAssociationItem| {
+            pa.value.trim().eq_ignore_ascii_case("true")
+        };
+        if let Some(pa) = sub
+            .property_associations
+            .iter()
+            .map(|&i| &tree.property_associations[i])
+            .rfind(|pa| is_optional(pa) && pa.applies_to.is_none())
+        {
+            return value(pa);
+        }
+        ci.property_associations
+            .iter()
+            .map(|&i| &tree.property_associations[i])
+            .rfind(|pa| {
+                is_optional(pa)
+                    && pa
+                        .applies_to
+                        .as_deref()
+                        .is_some_and(|t| t.trim().eq_ignore_ascii_case(sub.name.as_str()))
+            })
+            .is_some_and(value)
     }
 
     /// Resolve a `data` type whose Data Modeling Annex `Data_Representation` is

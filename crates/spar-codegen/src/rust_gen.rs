@@ -62,6 +62,8 @@ fn data_shape_to_rust_type(shape: &DataShape) -> String {
                 None => format!("Vec<{elem}>"),
             }
         }
+        // wit-bindgen lowers `option<T>` to `Option<T>` (#709 item 1e).
+        DataShape::Option(inner) => format!("Option<{}>", data_shape_to_rust_type(inner)),
         DataShape::Opaque => "Vec<u8>".to_string(),
     }
 }
@@ -729,6 +731,7 @@ fn collect_bridge_records(
                 out.push(Bridge::Enum(type_name.clone(), cases.clone()));
             }
         }
+        DataShape::Option(inner) => collect_bridge_records(inner, out, seen),
         DataShape::Scalar { .. } | DataShape::Array { .. } | DataShape::Opaque => {}
     }
 }
@@ -796,10 +799,15 @@ fn record_bridge(boundary_path: &str, type_name: &str, fields: &[DataField]) -> 
             .iter()
             .map(|f| {
                 let name = sanitize_ident(f.name.as_str());
-                let conv = if matches!(f.shape, DataShape::Record { .. } | DataShape::Enum { .. }) {
-                    ".into()"
-                } else {
-                    ""
+                let conv = match &f.shape {
+                    DataShape::Record { .. } | DataShape::Enum { .. } => ".into()",
+                    // An optional record or enum converts inside the `Option`.
+                    DataShape::Option(inner)
+                        if matches!(**inner, DataShape::Record { .. } | DataShape::Enum { .. }) =>
+                    {
+                        ".map(Into::into)"
+                    }
+                    _ => "",
                 };
                 format!("            {name}: {receiver}.{name}{conv},")
             })
@@ -934,7 +942,7 @@ fn flatten_record_rust(
         // including a record reached through array element(s) (#345), so an
         // `array of record` field does not reference an undefined struct.
         let mut inner = &f.shape;
-        while let DataShape::Array { element, .. } = inner {
+        while let DataShape::Array { element, .. } | DataShape::Option(element) = inner {
             inner = element;
         }
         match inner {
