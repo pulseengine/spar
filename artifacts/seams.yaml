@@ -1,0 +1,125 @@
+# spar seam store: one requirement per seam spar provides, each holding its
+# fenced `seam` block (pulseengine.eu seam-contract, rivet transport since
+# 2026-12-11). seam-check reads this file from main.
+
+artifacts:
+
+  - id: REQ-SEAM-TYPED-WIT
+    type: requirement
+    title: codegen --format wit shall emit typed records, enums and functions from AADL and refuse what it cannot encode
+    status: approved
+    category: interface
+    tags: [seam]
+    description: |
+      spar's promise to relay, wohl and jess about the WIT that `spar codegen --format wit` emits. Moved from the seam block in spar#709; the issue stays the work tracker for #709 items 1a-1f.
+
+      ```seam
+      format: 1
+      seam: spar-codegen/typed-wit
+      kind: other
+      status: decided
+      provider:
+        repo: pulseengine/spar
+        promise: "codegen --format wit emits typed records, enums and functions from AADL Data_Model and subprograms, and refuses what it cannot encode instead of emitting list<u8>"
+      consumers:
+        - repo: pulseengine/relay
+          binding: "#709 acceptance: cascade.wit interface types (relay#758 model) + falcon-flight, falcon-control mixer and rate regenerate from AADL; cascade.wit as a whole is #712 acceptance"
+        - repo: pulseengine/wohl
+          binding: "wit/interfaces/* move to generated per spar/wit-codegen.tsv, one interface group per PR, hub world first"
+        - repo: pulseengine/jess
+          binding: "binds to relay's falcon-cascade interfaces and regenerates its own wit/ from hardware/pixhawk6x-rt.aadl"
+      interface:
+        - kind: file
+          path: crates/spar-codegen/src/wit_gen.rs
+          symbols: ["pub(crate) fn wit_ident"]
+      options:
+        - {id: wit-only, summary: "--format wit allows heap types (string, option, list, payload variants); --format rust refuses them by default"}
+        - {id: bounded, summary: "keep no-heap everywhere; model bounded string/list/error types"}
+        - {id: refuse, summary: "keep the refusal everywhere; heap-shaped interfaces stay hand-written"}
+      recommendation: bounded
+      decisions:
+        - summary: "wit-only now. --format wit allows heap types; --format rust refuses them with a clear message by default. Default stays no_std/no_alloc, explicit and tested (generated Rust must build for a no_std, no-alloc target). Heap-capable Rust codegen later, opt-in only, for hosted targets (Linux, WASI), never the default."
+          option: wit-only
+          decided_by: "owner (relayed verbatim by the pulseengine.eu coordinator)"
+          date: "2026-12-05"
+          ref: "factory-notice 20261205T134629-c0657c r3"
+      open_questions:
+        - {q: "which AADL property set and names carry Wit::Package / Wit::Interface / Wit::World", owner: pulseengine/spar}
+        - {q: "AADL models for falcon-flight, falcon-control mixer and rate (the #709 function/naming fixtures)", owner: pulseengine/relay}
+        - {q: "inventory of wohl's wit/interfaces/* record/enum/variant types before modelling", owner: pulseengine/wohl}
+      ```
+
+  - id: REQ-SEAM-ARCH-WORKSPACE-CHECK
+    type: requirement
+    title: A modelled software architecture shall be checked against the workspace dependency graph
+    status: approved
+    category: interface
+    tags: [seam]
+    description: |
+      spar's promise to relay, gale and rivet about the architecture check and the Spar_Arch property set. Moved from the seam block in spar#714.
+
+      ```seam
+      format: 1
+      seam: spar-arch/workspace-check
+      kind: other
+      status: decided
+      provider:
+        repo: pulseengine/spar
+        promise: "a modelled software architecture (components, crate names, allowed dependency edges) is checked against cargo metadata or the Bazel graph, fails on divergence, and links to rivet sw-arch-component (ASPICE SWE.2)"
+      consumers:
+        - repo: pulseengine/relay
+          binding: "pilot: relay's crates and dependency edges declared in its spar model; check-workspace runs in CI"
+        - repo: pulseengine/gale
+          binding: "second pilot after relay"
+        - repo: pulseengine/rivet
+          binding: "rivet's SWE.2 import reads the same crate and allocation properties (requirement -> AADL component -> crate -> test); reverse rule (every sw-req allocated) ships as a warning, then an error per repo, relay and gale first"
+      interface:
+        - kind: file
+          path: crates/spar-transform/src/lib.rs
+          symbols: ["pub mod rust_crate;"]
+      options:
+        - {id: split, summary: "spar built-in property set Spar_Arch: Crate (crate name or Bazel label) and Allowed_Dependencies (list of component references); rivet owns Rivet::Allocated_From (sw-req ids). Each tool owns the property it enforces; rivet's import reads Spar_Arch::Crate"}
+        - {id: rivet-set, summary: "one rivet-owned set: Rivet::Crate and Rivet::Allocated_From (as rivet proposed), plus an allowed-edge property in the same set; spar's check-workspace reads Rivet::Crate"}
+      recommendation: split
+      decisions:
+        - summary: "split: spar built-in Spar_Arch::Crate and Spar_Arch::Allowed_Dependencies (enforced by check-workspace); rivet owns Rivet::Allocated_From; rivet's aadl import reads Spar_Arch::Crate"
+          option: split
+          decided_by: "owner (first-hand, in rivet's session)"
+          date: "2026-12-05"
+          ref: "spar#714"
+      open_questions:
+        - {q: "which relay crates are in scope for the first pilot (all workspace members, or the flight stack)", owner: pulseengine/relay}
+      ```
+
+  - id: REQ-SEAM-BEHAVIOUR-CODEGEN
+    type: requirement
+    title: State machines modelled in SysML v2 or the Behavior Annex shall generate no_std Rust with a drift gate
+    status: proposed
+    category: interface
+    tags: [seam]
+    description: |
+      spar's proposed promise to gale, relay and wohl about state-machine code generation. Moved from the seam block in spar#715; the block is proposed and no consumer has agreed yet.
+
+      ```seam
+      format: 1
+      seam: spar-behaviour/state-machine-codegen
+      kind: other
+      status: proposed
+      provider:
+        repo: pulseengine/spar
+        promise: "state machines modelled in SysML v2 (or the AADL Behavior Annex) generate no_std/no-alloc Rust, with a drift gate, a model check (reachability, deadlock) and an emitted Kani equivalence harness"
+      consumers:
+        - repo: pulseengine/gale
+          binding: "candidate pilot: F100 failsafe trip FSM, hand-written and Kani-proven today"
+        - repo: pulseengine/relay
+          binding: "candidate: falcon flight modes"
+        - repo: pulseengine/wohl
+          binding: "candidate: monitor rules (rules.wit, one composition level)"
+      interface:
+        - kind: file
+          path: crates/spar-annex/src/ba/mod.rs
+          symbols: ["Behavior Annex (BA) parser."]
+      open_questions:
+        - {q: "which pilot first, and its owning session's agreement", owner: pulseengine/gale}
+        - {q: "behaviour IR shape shared by the SysML v2 and BA front ends", owner: pulseengine/spar}
+      ```
