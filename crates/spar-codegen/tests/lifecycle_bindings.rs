@@ -712,6 +712,131 @@ fn emitted_enum_crate_cargo_checks() {
     );
 }
 
+/// #709 item 1e fixture: a record whose optional fields are a scalar, a
+/// record and an enum, marshalled both ways through the process's imported
+/// functions.
+const OPTION_AADL: &str = r#"
+package OptPkg
+public
+  with Base_Types, Data_Model;
+
+  data Phase
+    properties
+      Data_Model::Data_Representation => Enum;
+      Data_Model::Enumerators => ("hold", "land");
+  end Phase;
+
+  data Vec3
+  end Vec3;
+
+  data implementation Vec3.Impl
+    subcomponents
+      x: data Base_Types::Float_32;
+      y: data Base_Types::Float_32;
+      z: data Base_Types::Float_32;
+  end Vec3.Impl;
+
+  data SensorFrame
+  end SensorFrame;
+
+  data implementation SensorFrame.Impl
+    subcomponents
+      dt_s: data Base_Types::Float_32;
+      battery_v: data Base_Types::Float_32 {Wit::Optional => true;};
+      position_ned: data Vec3.Impl {Wit::Optional => true;};
+      phase: data Phase {Wit::Optional => true;};
+  end SensorFrame.Impl;
+
+  thread Echo
+    features
+      fin: in data port SensorFrame.Impl;
+      fout: out data port SensorFrame.Impl;
+  end Echo;
+
+  thread implementation Echo.Impl
+  end Echo.Impl;
+
+  process P
+    features
+      pfin: in data port SensorFrame.Impl;
+      pfout: out data port SensorFrame.Impl;
+  end P;
+
+  process implementation P.Impl
+    subcomponents
+      e: thread Echo.Impl;
+    connections
+      c1: port pfin -> e.fin;
+      c2: port e.fout -> pfout;
+  end P.Impl;
+
+  system Top
+  end Top;
+
+  system implementation Top.Impl
+    subcomponents
+      p: process P.Impl;
+  end Top.Impl;
+end OptPkg;
+"#;
+
+/// COMPILER-ENFORCED oracle for optional fields (opt-in, #709 item 1e): emit
+/// the crate and `cargo check` it against the real wit-bindgen output. A Rust
+/// field that is not `Option<T>` where the binding's is, or an optional record
+/// or enum copied without converting inside the `Option`, is a compile error.
+///
+/// `#[ignore]` (shells out to cargo). Run:
+///   `cargo test -p spar-codegen --test lifecycle_bindings -- --ignored`
+// rivet: verifies REQ-CODEGEN-WIT-OPTION-001
+#[test]
+#[ignore = "shells out to cargo check (network/disk); run with --ignored"]
+fn emitted_option_crate_cargo_checks() {
+    use std::process::Command;
+
+    let (scope, inst) = build(OPTION_AADL, "OptPkg", "Top", "Impl");
+    let config = CodegenConfig {
+        root_name: "opt".into(),
+        output_dir: "out".into(),
+        format: OutputFormat::Both,
+        verify: None,
+        rivet: false,
+        dry_run: true,
+    };
+    let out = generate(&inst, &scope, &config).expect("codegen should succeed");
+    let wit = out
+        .files
+        .iter()
+        .find(|f| f.path.ends_with(".wit"))
+        .map(|f| f.content.as_str())
+        .expect("a WIT file");
+    assert!(wit.contains("position-ned: option<vec3>,"), "{wit}");
+    assert!(wit.contains("phase: option<phase>,"), "{wit}");
+
+    let root = std::env::temp_dir().join("spar-option-oracle");
+    let _ = std::fs::remove_dir_all(&root);
+    for f in &out.files {
+        let path = root.join(&f.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &f.content).unwrap();
+    }
+
+    let target_dir = std::env::temp_dir().join("spar-dataplane-target");
+    let status = Command::new("cargo")
+        .arg("check")
+        .current_dir(&root)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .status()
+        .expect("failed to spawn cargo check");
+
+    assert!(
+        status.success(),
+        "generated option crate failed to `cargo check` (an optional field's type \
+         or its bridge does not match wit-bindgen); inspect {}",
+        root.display()
+    );
+}
+
 /// A model with an OPAQUE top-level port (a `data` type with no Data_Size and no
 /// subcomponents). This is the negative control for the no_alloc oracle: wit_gen
 /// deliberately keeps the `list<u8>` fallback here (P2a), so the generated WIT

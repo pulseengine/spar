@@ -42,6 +42,7 @@ pub const STANDARD_PROPERTY_SET_NAMES: &[&str] = &[
     "Spar_TSN",
     "Spar_Identity",
     "Spar_Handshake",
+    "Wit",
 ];
 
 // ── Timing_Properties ───────────────────────────────────────────────
@@ -619,6 +620,19 @@ const SPAR_HANDSHAKE: &[(&str, &str)] = &[
     ("Time_To_Irrecoverable", "Time"),
 ];
 
+// ── Wit ─────────────────────────────────────────────────────────────
+//
+// WIT-mapping properties for `spar codegen` (#709). relay's model declares a
+// relay-local `property set Wit` with the same names (spar#709, relay#758);
+// a model's own `Wit` set takes precedence over this one, so that file keeps
+// working and can be deleted. Only the properties codegen reads are listed.
+
+const WIT: &[(&str, &str)] = &[
+    // The record field may be absent: WIT `option<T>`, Rust `Option<T>`.
+    // Applies to a data subcomponent. #709 item 1e.
+    ("Optional", "aadlboolean"),
+];
+
 /// Helper: collect properties from a table into the result vector.
 fn collect_properties(
     table: &[(&'static str, &'static str)],
@@ -662,6 +676,7 @@ pub fn all_standard_properties() -> Vec<StandardProperty> {
     collect_properties(SPAR_TSN, "Spar_TSN", &mut result);
     collect_properties(SPAR_IDENTITY, "Spar_Identity", &mut result);
     collect_properties(SPAR_HANDSHAKE, "Spar_Handshake", &mut result);
+    collect_properties(WIT, "Wit", &mut result);
 
     result
 }
@@ -695,6 +710,7 @@ fn lookup_table(set_lower: &str) -> Option<&'static [(&'static str, &'static str
         "spar_tsn" => Some(SPAR_TSN),
         "spar_identity" => Some(SPAR_IDENTITY),
         "spar_handshake" => Some(SPAR_HANDSHAKE),
+        "wit" => Some(WIT),
         _ => None,
     }
 }
@@ -1799,6 +1815,25 @@ mod tests {
         );
     }
 
+    // rivet: verifies REQ-CODEGEN-WIT-OPTION-001
+    #[test]
+    fn test_wit_property_set_resolved() {
+        use crate::name::Name;
+        use crate::resolver::{GlobalScope, ResolvedProperty};
+
+        assert_eq!(
+            standard_property_type("wit", "Optional"),
+            Some("aadlboolean")
+        );
+        let scope =
+            GlobalScope::from_trees(Vec::<std::sync::Arc<crate::item_tree::ItemTree>>::new());
+        let result = scope.resolve_property(&Name::new("Wit"), &Name::new("Optional"));
+        assert!(
+            matches!(result, ResolvedProperty::PropertyDef { .. }),
+            "expected PropertyDef for Wit::Optional, got {result:?}"
+        );
+    }
+
     // rivet: verifies REQ-HANDSHAKE-TIMING-001
     #[test]
     fn test_spar_handshake_property_set_resolved() {
@@ -1911,7 +1946,8 @@ mod tests {
         //   +2 for IPv4_Address, IPv6_Address (v0.10.x B-6, L3
         //   identity for the reconciler).
         // Spar_Handshake: +8 for the Eq. 3 timing terms (spar#749 b).
-        assert_eq!(all.len(), 147);
+        // Wit: +1 for Optional (#709 item 1e).
+        assert_eq!(all.len(), 148);
     }
 
     #[test]
