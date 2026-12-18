@@ -7,7 +7,7 @@ name: Mutants Weekly
 # quality signal you read async.
 #
 # Resource posture (set by the runner configuration):
-#   - lean-mem runners (24 G MemoryHigh, 24 G usable per job)
+#   - lean-mem runners: 32 G MemoryHigh, 48 G MemoryMax, per runner (2026-12-18)
 #   - 12 h timeout cap
 #   - never cancel an in-flight run; let it finish even when overlapping refs land
 #   - results land in the run's GITHUB_STEP_SUMMARY + an uploaded artefact
@@ -32,7 +32,7 @@ concurrency:
   group: mutants-weekly
   # Quality jobs don't cancel; an interrupted mutation report is worse
   # than a delayed one. Two overlapping runs share the lean-mem pool;
-  # cgroup limits keep each within 24 G.
+  # cgroup limits keep each runner within 48 G.
   cancel-in-progress: false
 
 jobs:
@@ -40,6 +40,22 @@ jobs:
     name: cargo-mutants ${{ github.event.inputs.shard || github.event_name }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","lean-mem"]') || 'ubuntu-24.04' }}
     timeout-minutes: 720
+    env:
+      # A mutant can turn a loop that pushes into one that never ends: on
+      # 2026-12-18 `i += 1` -> `i *= 1` in an argument parser took more than
+      # 60 GB on a developer machine. --jobs, nice and --timeout do not stop
+      # that; a limit per process does. cargo runs every test binary through
+      # this runner, the processes a test starts inherit the limit, and rustc
+      # and the linker are not affected. Over the limit an allocation fails,
+      # the process aborts, and the mutant counts as caught.
+      # --data, not --as: it counts writable private memory, not address space
+      # that is only reserved, as glibc does for each thread's heap.
+      # One test at a time, so a job has one runaway at most:
+      # 5 jobs x 1 test x 2 GiB = 10 GiB, under the runner's 32 G MemoryHigh.
+      # The unmutated suite (3902 tests) also passes at 512 MiB, and one test
+      # thread took 35 s against 31 s (arm64 Linux VM, 4 cores).
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --data=2147483648
+      RUST_TEST_THREADS: 1
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,6 +74,17 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cargo-mutants
+
+      - name: The per-process memory limit holds (negative control)
+        # tail buffers a line with no newline, so 1 GiB of zeros needs 1 GiB.
+        # Under 256 MiB it must fail; the same command at 64 MiB must pass.
+        run: |
+          set -euo pipefail
+          head -c 64M /dev/zero | prlimit --data=268435456 tail > /dev/null
+          if head -c 1G /dev/zero | prlimit --data=268435456 tail > /dev/null 2>&1; then
+            echo "::error::prlimit --data did not stop a process above its limit"; exit 1
+          fi
+          $CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER sh -c 'ulimit -d' | tee /dev/stderr | grep -qx 2097152
 
       - name: Resolve inputs
         id: cfg
