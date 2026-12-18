@@ -1643,9 +1643,22 @@ fn test_register_all_count() {
     runner.register_all();
     assert_eq!(
         runner.count(),
-        33,
-        "register_all should register all 33 instance-level analyses"
+        34,
+        "register_all should register all 34 instance-level analyses"
     );
+}
+
+/// The `--pmoo` path registers everything but the default WCTT pass, the new
+/// handshake_timing pass included (REQ-HANDSHAKE-TIMING-001).
+#[test]
+fn test_register_all_except_wctt_keeps_every_other_pass() {
+    let mut all = AnalysisRunner::new();
+    all.register_all();
+    let mut except = AnalysisRunner::new();
+    except.register_all_except_wctt();
+    let expected: Vec<&str> = all.names().into_iter().filter(|n| *n != "wctt").collect();
+    assert_eq!(except.names(), expected);
+    assert!(except.names().contains(&"handshake_timing"));
 }
 
 /// `names()` lists each registered analysis's `name()`, in registration order.

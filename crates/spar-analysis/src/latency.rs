@@ -306,7 +306,13 @@ impl Analysis for LatencyAnalysis {
                 ),
                 path: owner_path.clone(),
                 analysis: self.name().to_string(),
-                data: None,
+                data: Some(crate::DiagnosticData::FlowLatency {
+                    flow: e2e.name.as_str().to_string(),
+                    owner: owner_path.join("."),
+                    best_ps: best_case_ps,
+                    worst_ps: worst_case_ps,
+                    incomplete: !missing_timing.is_empty(),
+                }),
             });
 
             // Per-hop diagnostics and the mixed-hop marker only fire on

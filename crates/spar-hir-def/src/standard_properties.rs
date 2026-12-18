@@ -41,6 +41,7 @@ pub const STANDARD_PROPERTY_SET_NAMES: &[&str] = &[
     "Spar_Power",
     "Spar_TSN",
     "Spar_Identity",
+    "Spar_Handshake",
 ];
 
 // ── Timing_Properties ───────────────────────────────────────────────
@@ -583,6 +584,41 @@ const SPAR_IDENTITY: &[(&str, &str)] = &[
     ("IPv6_Address", "aadlstring"),
 ];
 
+// ── Spar_Handshake ──────────────────────────────────────────────────
+//
+// Non-standard property set defined by spar itself (not AS5506); the
+// per-obligation timing check of spar#749 (b), after Safety Handshakes,
+// arXiv 2612.27056, Eq. 3: an obligation may be held only if
+//
+//   Check_Period + Monitor_Latency + Decision_Time + Comms_Time
+//     + Actuation_Time + Recovery_Time + Margin <= Time_To_Irrecoverable.
+//
+// On a component, all eight are declared and the sum is checked. On an
+// end-to-end flow, the flow's computed worst-case latency stands for the
+// first five terms, and the flow declares Recovery_Time, Margin and
+// Time_To_Irrecoverable. Time_To_Irrecoverable marks the obligation.
+
+const SPAR_HANDSHAKE: &[(&str, &str)] = &[
+    // Period between monitor checks (Delta).
+    ("Check_Period", "Time"),
+    // Monitor latency (L).
+    ("Monitor_Latency", "Time"),
+    // Decision-making budget (T_dec).
+    ("Decision_Time", "Time"),
+    // Communication budget (T_comm).
+    ("Comms_Time", "Time"),
+    // Actuation budget (T_act).
+    ("Actuation_Time", "Time"),
+    // Recovery budget (T_rec).
+    ("Recovery_Time", "Time"),
+    // Reserved timing margin (delta), named so it is never folded into
+    // another term by hand.
+    ("Margin", "Time"),
+    // Time from hazard onset to the point recovery is no longer
+    // possible (T_irr). Its presence makes the holder an obligation.
+    ("Time_To_Irrecoverable", "Time"),
+];
+
 /// Helper: collect properties from a table into the result vector.
 fn collect_properties(
     table: &[(&'static str, &'static str)],
@@ -625,6 +661,7 @@ pub fn all_standard_properties() -> Vec<StandardProperty> {
     collect_properties(SPAR_POWER, "Spar_Power", &mut result);
     collect_properties(SPAR_TSN, "Spar_TSN", &mut result);
     collect_properties(SPAR_IDENTITY, "Spar_Identity", &mut result);
+    collect_properties(SPAR_HANDSHAKE, "Spar_Handshake", &mut result);
 
     result
 }
@@ -657,6 +694,7 @@ fn lookup_table(set_lower: &str) -> Option<&'static [(&'static str, &'static str
         "spar_power" => Some(SPAR_POWER),
         "spar_tsn" => Some(SPAR_TSN),
         "spar_identity" => Some(SPAR_IDENTITY),
+        "spar_handshake" => Some(SPAR_HANDSHAKE),
         _ => None,
     }
 }
@@ -1761,6 +1799,39 @@ mod tests {
         );
     }
 
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn test_spar_handshake_property_set_resolved() {
+        use crate::name::Name;
+        use crate::resolver::{GlobalScope, ResolvedProperty};
+
+        let scope =
+            GlobalScope::from_trees(Vec::<std::sync::Arc<crate::item_tree::ItemTree>>::new());
+        for prop_name in [
+            "Check_Period",
+            "Monitor_Latency",
+            "Decision_Time",
+            "Comms_Time",
+            "Actuation_Time",
+            "Recovery_Time",
+            "Margin",
+            "Time_To_Irrecoverable",
+        ] {
+            assert_eq!(
+                standard_property_type("spar_handshake", prop_name),
+                Some("Time"),
+                "Spar_Handshake::{prop_name}"
+            );
+            let result =
+                scope.resolve_property(&Name::new("Spar_Handshake"), &Name::new(prop_name));
+            assert!(
+                matches!(result, ResolvedProperty::PropertyDef { .. }),
+                "expected PropertyDef for Spar_Handshake::{prop_name}, got {result:?}"
+            );
+        }
+        assert_eq!(standard_properties_in_set("Spar_Handshake").len(), 8);
+    }
+
     #[test]
     fn test_spar_identity_property_set_resolved_via_global_scope() {
         use crate::name::Name;
@@ -1839,7 +1910,8 @@ mod tests {
         //   trace-topology foundation, Track G).
         //   +2 for IPv4_Address, IPv6_Address (v0.10.x B-6, L3
         //   identity for the reconciler).
-        assert_eq!(all.len(), 139);
+        // Spar_Handshake: +8 for the Eq. 3 timing terms (spar#749 b).
+        assert_eq!(all.len(), 147);
     }
 
     #[test]

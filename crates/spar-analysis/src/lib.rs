@@ -34,6 +34,7 @@ pub mod extends_rules;
 pub mod feature_group_check;
 pub mod flow_check;
 pub mod flow_rules;
+pub mod handshake_timing;
 pub mod hierarchy;
 pub mod latency;
 pub mod legality;
@@ -128,6 +129,17 @@ pub enum DiagnosticData {
         destination: String,
         bound_ps: u64,
         hops: usize,
+    },
+    /// `latency`: the computed range of one end-to-end flow. `owner` is the
+    /// flow owner's dotted instance path. `incomplete` is set when some
+    /// element on the flow carries no timing, so `worst_ps` is then a lower
+    /// bound on the flow's real worst case, not an upper bound (spar#749).
+    FlowLatency {
+        flow: String,
+        owner: String,
+        best_ps: u64,
+        worst_ps: u64,
+        incomplete: bool,
     },
     /// `mode_reachability` and `mode_check`: one mode transition.
     ModeTransition {
@@ -228,6 +240,7 @@ impl AnalysisRunner {
         self.register(Box::new(SchedulingAnalysis));
         self.register(Box::new(RtaAnalysis));
         self.register(Box::new(LatencyAnalysis));
+        self.register(Box::new(handshake_timing::HandshakeTimingAnalysis));
         self.register(Box::new(MemoryBudgetAnalysis));
         self.register(Box::new(ResourceBudgetAnalysis));
         self.register(Box::new(Emv2Analysis));
@@ -301,6 +314,7 @@ impl AnalysisRunner {
         self.register(Box::new(SchedulingAnalysis));
         self.register(Box::new(RtaAnalysis));
         self.register(Box::new(LatencyAnalysis));
+        self.register(Box::new(handshake_timing::HandshakeTimingAnalysis));
         self.register(Box::new(MemoryBudgetAnalysis));
         self.register(Box::new(ResourceBudgetAnalysis));
         self.register(Box::new(Emv2Analysis));
