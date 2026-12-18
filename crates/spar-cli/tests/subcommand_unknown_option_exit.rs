@@ -15,7 +15,14 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// A usage error exits at once; 30 s is far above any run seen.
 const DEADLINE: Duration = Duration::from_secs(30);
+/// A server started with stdin closed must read EOF and exit. It does real
+/// start-up work first, and under load that took more than 30 s once (#747:
+/// `spar lsp` timed out at 30.41 s in a loaded workspace run, then passed
+/// 3/3 in 4.79 s alone). The deadline still turns a server that ignores EOF
+/// into a failing test rather than a hung job.
+const SERVER_DEADLINE: Duration = Duration::from_secs(180);
 const BOGUS: &str = "--definitely-not-a-flag";
 
 struct Run {
@@ -26,6 +33,21 @@ struct Run {
 /// Run `spar <args>` with stdin closed; kill it and fail if it outlives
 /// [`DEADLINE`].
 fn spar(args: &[&str]) -> Run {
+    spar_within(
+        args,
+        DEADLINE,
+        "it started instead of rejecting its arguments",
+    )
+}
+
+/// Run a server launch line with stdin closed, under [`SERVER_DEADLINE`].
+fn spar_server(args: &[&str]) -> Run {
+    spar_within(args, SERVER_DEADLINE, "it did not exit on EOF")
+}
+
+/// Run `spar <args>` with stdin closed; kill it and fail with `why` if it
+/// outlives `deadline`.
+fn spar_within(args: &[&str], deadline: Duration, why: &str) -> Run {
     let mut child = Command::new(env!("CARGO_BIN_EXE_spar"))
         .args(args)
         .stdin(Stdio::null())
@@ -51,12 +73,11 @@ fn spar(args: &[&str]) -> Run {
         if let Some(st) = child.try_wait().expect("try_wait") {
             break st;
         }
-        if start.elapsed() > DEADLINE {
+        if start.elapsed() > deadline {
             let _ = child.kill();
             let _ = child.wait();
             panic!(
-                "spar {} still running after {DEADLINE:?} with stdin closed: \
-                 it started instead of rejecting its arguments",
+                "spar {} still running after {deadline:?} with stdin closed: {why}",
                 args.join(" ")
             );
         }
@@ -169,13 +190,13 @@ fn the_server_launch_lines_are_not_usage_errors() {
     // The VS Code extension launches `spar lsp` with TransportKind.stdio, and
     // vscode-languageclient 9 appends `--stdio` to an Executable's args. That
     // flag must start the server; with stdin closed it reads EOF and exits 0.
-    let r = spar(&["lsp", "--stdio"]);
+    let r = spar_server(&["lsp", "--stdio"]);
     assert_eq!(r.code, Some(0), "spar lsp --stdio: {}", r.stderr);
-    let r = spar(&["lsp"]);
+    let r = spar_server(&["lsp"]);
     assert_eq!(r.code, Some(0), "spar lsp: {}", r.stderr);
     // `spar mcp serve` is accepted: it either execs spar-mcp (EOF, exit 0) or
     // reports that spar-mcp is not installed (1). Never a usage error.
-    let r = spar(&["mcp", "serve"]);
+    let r = spar_server(&["mcp", "serve"]);
     assert_ne!(r.code, Some(2), "spar mcp serve: {}", r.stderr);
     assert!(
         !r.stderr.contains("Unknown") && !r.stderr.contains("Unexpected"),
