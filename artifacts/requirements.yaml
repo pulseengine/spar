@@ -3049,6 +3049,22 @@ artifacts:
       timestamp: 2026-12-17T01:00:00Z
     release: v0.51.0
 
+  - id: REQ-HANDSHAKE-TIMING-001
+    type: requirement
+    title: An obligation's reaction budget, recovery time and named margin shall be checked against its time to irrecoverability
+    status: implemented
+    description: |-
+      Refs #749 (part b). After Safety Handshakes (arXiv 2612.27056, Eq. 3), a guardian may hold an obligation only if Check_Period + Monitor_Latency + Decision_Time + Comms_Time + Actuation_Time + Recovery_Time + Margin <= Time_To_Irrecoverable. Up to v0.50.0 the latency analysis checked a flow against its Latency budget only: it had no recovery term, no named margin, and nothing tied a flow to an obligation. IMPLEMENTED: the built-in property set Spar_Handshake carries the eight terms. A holder of Spar_Handshake::Time_To_Irrecoverable is an obligation. On a component, all seven terms must be declared (an absent term is an Error, never zero) and their sum is compared with the bound. On an end-to-end flow, the flow's computed worst-case latency stands for the first five terms (the latency diagnostic now carries it as structured data, DiagnosticData::FlowLatency), and the flow's property block declares Recovery_Time, Margin and Time_To_Irrecoverable; a chain term declared on the flow too is an Error (counted twice). A sum over the bound is an Error, a sum within it is Info with the slack. A flow whose latency was not computed is an Error; a flow with untimed elements is a Warning (its worst case is only a lower bound) unless even that partial sum exceeds the bound. One obligation per holder; a guardian with several obligations models each as a subcomponent or a flow. NOT IN SCOPE: the contract C=(A,G) with refinement and establishment (#749 a, awaiting the owner's syntax decision) and relay's instance (#749 c, awaiting relay#780). A term that is set but does not read as a time is an Error (read as absent, an unreadable Time_To_Irrecoverable would have become a Warning that exits 0). ORACLE: crates/spar-cli/tests/handshake_timing.rs, 9 cases through spar analyze (a component obligation on its bound passes with 0 ms slack; 1 ms over is an Error with exit 1; a missing Recovery_Time is refused although the other six fit; terms without a bound hold no obligation; a flow obligation of worst case 14 ms + 30 + 6 against 50 ms passes and against 49 ms fails; a chain term on the flow is refused; a flow without Margin is refused; a flow with an untimed thread is not passed; Time_To_Irrecoverable => 1 s, not an AADL unit, is an Error), plus test_spar_handshake_property_set_resolved (spar-hir-def) and test_register_all_except_wctt_keeps_every_other_pass (spar-analysis). MUTANTS: cargo mutants --in-diff, 6 jobs without a shared target dir: 45 mutants, 37 caught, 2 missed, 6 unviable. The 2 misses (deleting the spar_handshake arm of lookup_table; emptying register_all_except_wctt, the --pmoo registration) are caught by the two unit tests above, each confirmed by applying the mutant by hand.
+    tags: [analysis, timing, handshake, contracts]
+    links:
+      - type: traces-to
+        target: REQ-ANALYSIS-LATENCY-BEST-CASE-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-18T03:00:00Z
+    release: v0.51.0
+
   - id: REQ-CODEGEN-WIT-ENUM-001
     type: requirement
     title: A data type whose Data_Representation is Enum shall become a WIT enum and a Rust enum named as wit-bindgen names it
