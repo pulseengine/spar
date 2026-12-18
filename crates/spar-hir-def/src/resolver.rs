@@ -95,6 +95,18 @@ pub enum ScalarKind {
 pub struct DataField {
     pub name: Name,
     pub shape: DataShape,
+    /// The WIT field name from `Wit::Name` on the subcomponent, as written,
+    /// when the AADL name cannot be used (an AADL reserved word such as
+    /// `mode`). `None` names the field by its AADL name. #709 item 1f.
+    pub wit_name: Option<String>,
+}
+
+impl DataField {
+    /// The name codegen gives the field: the `Wit::Name` override, else the
+    /// AADL name.
+    pub fn field_name(&self) -> &str {
+        self.wit_name.as_deref().unwrap_or(self.name.as_str())
+    }
 }
 
 /// Result of resolving a property reference.
@@ -447,14 +459,24 @@ impl GlobalScope {
                     Some(cref) => self.resolve_data_shape(package, cref),
                     None => DataShape::Opaque,
                 };
-                let shape = if Self::wit_optional(tree, ci, sub) {
+                let optional = Self::wit_field_property(tree, ci, sub, "Optional")
+                    .is_some_and(|pa| pa.value.trim().eq_ignore_ascii_case("true"));
+                let shape = if optional {
                     DataShape::Option(Box::new(shape))
                 } else {
                     shape
                 };
+                let wit_name = Self::wit_field_property(tree, ci, sub, "Name").map(|pa| {
+                    let v = pa.value.trim();
+                    v.strip_prefix('"')
+                        .and_then(|v| v.strip_suffix('"'))
+                        .unwrap_or(v)
+                        .to_string()
+                });
                 fields.push(DataField {
                     name: sub.name.clone(),
                     shape,
+                    wit_name,
                 });
             }
             return DataShape::Record {
@@ -488,48 +510,47 @@ impl GlobalScope {
         DataShape::Opaque
     }
 
-    /// Whether a record field is optional: `Wit::Optional => true` on the
-    /// subcomponent itself, or in the data implementation's properties with
-    /// `applies to` that subcomponent. The subcomponent's own association
-    /// wins, as in AADL. #709 item 1e.
-    fn wit_optional(
-        tree: &ItemTree,
+    /// The association of `Wit::<property>` that applies to a record field:
+    /// the subcomponent's own (without `applies to`), else the data
+    /// implementation's with `applies to` that subcomponent. The last one in
+    /// each list wins, and the subcomponent's own wins over the
+    /// implementation's, as in AADL. Only the qualified `Wit::` name is read.
+    /// #709 items 1e and 1f.
+    fn wit_field_property<'t>(
+        tree: &'t ItemTree,
         ci: &crate::item_tree::ComponentImplItem,
         sub: &crate::item_tree::SubcomponentItem,
-    ) -> bool {
-        let is_optional = |pa: &crate::item_tree::PropertyAssociationItem| {
+        property: &str,
+    ) -> Option<&'t crate::item_tree::PropertyAssociationItem> {
+        let is_it = |pa: &crate::item_tree::PropertyAssociationItem| {
             pa.name
                 .property_name
                 .as_str()
-                .eq_ignore_ascii_case("Optional")
+                .eq_ignore_ascii_case(property)
                 && pa
                     .name
                     .property_set
                     .as_ref()
                     .is_some_and(|s| s.as_str().eq_ignore_ascii_case("Wit"))
         };
-        let value = |pa: &crate::item_tree::PropertyAssociationItem| {
-            pa.value.trim().eq_ignore_ascii_case("true")
-        };
         if let Some(pa) = sub
             .property_associations
             .iter()
             .map(|&i| &tree.property_associations[i])
-            .rfind(|pa| is_optional(pa) && pa.applies_to.is_none())
+            .rfind(|pa| is_it(pa) && pa.applies_to.is_none())
         {
-            return value(pa);
+            return Some(pa);
         }
         ci.property_associations
             .iter()
             .map(|&i| &tree.property_associations[i])
             .rfind(|pa| {
-                is_optional(pa)
+                is_it(pa)
                     && pa
                         .applies_to
                         .as_deref()
                         .is_some_and(|t| t.trim().eq_ignore_ascii_case(sub.name.as_str()))
             })
-            .is_some_and(value)
     }
 
     /// Resolve a `data` type whose Data Modeling Annex `Data_Representation` is

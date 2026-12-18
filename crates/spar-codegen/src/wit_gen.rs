@@ -160,8 +160,29 @@ fn flatten_record(
         return wit_name; // already flattened (shared nested type)
     }
     let mut rows = Vec::with_capacity(fields.len());
+    // WIT field name -> the AADL field that took it (#709 item 1f).
+    let mut taken: BTreeMap<String, &str> = BTreeMap::new();
     for f in fields {
-        let field = f.name.as_str();
+        let field = f.field_name();
+        if let Some(name) = &f.wit_name
+            && !is_kebab_ident(name)
+        {
+            errors.push(format!(
+                "record `{qualified}` field `{}`: Wit::Name \"{name}\" is not a WIT \
+                 identifier (lowercase words of letters and digits joined by `-`, \
+                 each starting with a letter)",
+                f.name
+            ));
+            continue;
+        }
+        if let Some(first) = taken.insert(wit_ident(field), f.name.as_str()) {
+            errors.push(format!(
+                "record `{qualified}` fields `{first}` and `{}` would both be WIT field `{}`",
+                f.name,
+                wit_ident(field)
+            ));
+            continue;
+        }
         match &f.shape {
             DataShape::Scalar { bytes, kind } => match scalar_wit(*bytes, *kind) {
                 Some(w) => rows.push((wit_ident(field), w.to_string())),
@@ -194,6 +215,19 @@ fn flatten_record(
     wit_name
 }
 
+/// Whether `s` is a plain WIT identifier: lowercase words of ASCII letters
+/// and digits joined by single `-`, each word starting with a letter. A
+/// `Wit::Name` override must be one, so the WIT field and the Rust field
+/// wit-bindgen derives from it are both exactly what the model says.
+fn is_kebab_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('-').all(|w| {
+            w.starts_with(|c: char| c.is_ascii_lowercase())
+                && w.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+}
+
 /// The WIT name of every record one process's interface uses (#709 item 1c),
 /// keyed by the record's qualified classifier (`Pkg::Type.Impl`). The value
 /// is the text the generators turn into names: [`wit_ident`] for WIT and
@@ -223,6 +257,7 @@ impl RecordNames {
                     .map(|f| DataField {
                         name: f.name,
                         shape: self.apply(f.shape),
+                        wit_name: f.wit_name,
                     })
                     .collect(),
                 qualified,

@@ -3101,6 +3101,24 @@ artifacts:
       timestamp: 2026-12-18T09:00:00Z
     release: v0.51.0
 
+  - id: REQ-CODEGEN-WIT-FIELD-NAME-001
+    type: requirement
+    title: A record field whose data subcomponent sets Wit::Name shall be named by it in WIT, in the Rust struct and in both bridges
+    status: implemented
+    description: |-
+      Refs #709 (item 1f). cascade.wit's flight-state has a field `mode`, an AADL reserved word, so relay's model (relay#758) names the subcomponent `flight_mode` and sets Wit::Name => "mode". spar did not read it, so the WIT field was `flight-mode`. IMPLEMENTED: the built-in `Wit` property set gains Name (aadlstring). DataField carries wit_name, read from Wit::Name with the same precedence as Wit::Optional (the subcomponent's own association, else the data implementation's with `applies to` that subcomponent; only the qualified Wit::Name). The AADL name is kept. wit_gen names the WIT field by it; rust_gen names the struct field and both From bridges by it, so the Rust field equals the one wit-bindgen derives. wit_gen refuses a Wit::Name that is not lowercase kebab-case words of letters and digits, each starting with a letter, and refuses two fields of one record that would be one WIT field, naming both. A model cannot reference Wit::Package or Wit::Interface (both AADL reserved words), #756. ORACLE: crates/spar-codegen/tests/wit_field_name.rs, 4 cases (WIT, types.rs and both bridges use the override, directly and by applies to; the resolver keeps the AADL name and reads Wit::Name with AADL precedence, ignoring another set's Name, another Wit property and a later unrelated property; 7 non-identifiers refused and 3 identifiers accepted; two fields with one WIT name refused). crates/spar-codegen/tests/lifecycle_bindings.rs emitted_option_crate_cargo_checks (ignored; CI runs it) now also holds `flight_mode {Wit::Name => "mode"}`; with rust_gen naming fields by the AADL name it fails with E0560 and E0609, no field `flight_mode` on the binding's SensorFrame. MUTANTS: cargo mutants --in-diff against f75c475, 4 jobs without a shared target dir, as CI runs it: 20 mutants, 16 caught, 0 missed, 4 unviable.
+    tags: [codegen, wit, data-model, aadl]
+    links:
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-RECORDS-001
+      - type: traces-to
+        target: REQ-CODEGEN-WIT-OPTION-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-18T12:00:00Z
+    release: v0.51.0
+
   - id: REQ-CODEGEN-WIT-EXTENDS-001
     type: requirement
     title: A data type's Data Modeling Annex properties shall be inherited through extends when codegen resolves its WIT shape

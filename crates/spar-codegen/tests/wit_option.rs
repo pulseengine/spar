@@ -228,6 +228,7 @@ fn only_a_true_wit_optional_on_that_field_makes_it_optional() {
     let field = |n: &str, shape: DataShape| DataField {
         name: Name::new(n),
         shape,
+        wit_name: None,
     };
     assert_eq!(
         fields,

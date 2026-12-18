@@ -798,7 +798,7 @@ fn record_bridge(boundary_path: &str, type_name: &str, fields: &[DataField]) -> 
         fields
             .iter()
             .map(|f| {
-                let name = sanitize_ident(f.name.as_str());
+                let name = sanitize_ident(f.field_name());
                 let conv = match &f.shape {
                     DataShape::Record { .. } | DataShape::Enum { .. } => ".into()",
                     // An optional record or enum converts inside the `Option`.
@@ -961,7 +961,7 @@ fn flatten_record_rust(
             _ => {}
         }
         rows.push((
-            sanitize_ident(f.name.as_str()),
+            sanitize_ident(f.field_name()),
             data_shape_to_rust_type(&f.shape),
         ));
     }
@@ -1102,6 +1102,7 @@ mod tests {
                 bytes: 2,
                 kind: ScalarKind::Unsigned,
             },
+            wit_name: None,
         };
         let outer_fields = vec![DataField {
             name: spar_hir_def::name::Name::new("items"),
@@ -1113,6 +1114,7 @@ mod tests {
                 }),
                 len: Some(8),
             },
+            wit_name: None,
         }];
         let mut structs = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
