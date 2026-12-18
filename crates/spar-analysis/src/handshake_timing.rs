@@ -339,3 +339,182 @@ impl Analysis for HandshakeTimingAnalysis {
         diags
     }
 }
+
+/// Main's full mutation run tests this crate with `--lib` only, so the CLI
+/// tests in `spar-cli/tests/handshake_timing.rs` do not count there.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spar_hir_def::HirDefDatabase;
+    use spar_hir_def::name::Name;
+
+    const ALL_TERMS: &str = "Spar_Handshake::Check_Period => 10 ms applies to g;
+      Spar_Handshake::Monitor_Latency => 5 ms applies to g;
+      Spar_Handshake::Decision_Time => 20 ms applies to g;
+      Spar_Handshake::Comms_Time => 4 ms applies to g;
+      Spar_Handshake::Actuation_Time => 6 ms applies to g;
+      Spar_Handshake::Recovery_Time => 30 ms applies to g;
+      Spar_Handshake::Margin => 25 ms applies to g;";
+
+    /// The check's findings for a guardian `g` with the property lines `terms`
+    /// and a flow `react` with the property block `flow_props`. The flow's
+    /// worst case is 2 + 10 + 2 = 14 ms; `act_timing` is the second thread's
+    /// timing, and an empty one leaves the flow incomplete.
+    fn check(terms: &str, flow_props: &str, act_timing: &str) -> Vec<AnalysisDiagnostic> {
+        const TIMING: &str =
+            "properties\n      Compute_Execution_Time => 1 ms .. 2 ms;\n      Period => 10 ms;";
+        let thread = |name: &str, timing: &str| {
+            format!(
+                "  thread {name}\n    features\n      i : in data port;\n      o : out data port;\n    \
+                 flows\n      f : flow path i -> o;\n    {timing}\n  end {name};\n"
+            )
+        };
+        let props = if terms.is_empty() {
+            String::new()
+        } else {
+            format!("    properties\n      {terms}\n")
+        };
+        let src = format!(
+            "package Hs\npublic\n{}{}  abstract Guardian\n  end Guardian;\n  process P\n  end P;\n  \
+             process implementation P.impl\n    subcomponents\n      mon : thread T;\n      \
+             act : thread U;\n      g : abstract Guardian;\n    connections\n      \
+             c1 : port mon.o -> act.i;\n    flows\n      \
+             react : end to end flow mon.f -> c1 -> act.f{flow_props};\n{props}  end P.impl;\nend Hs;\n",
+            thread("T", TIMING),
+            thread("U", if act_timing.is_empty() { "" } else { TIMING }),
+        );
+        let db = HirDefDatabase::default();
+        let sf = spar_base_db::SourceFile::new(&db, "hs.aadl".to_string(), src);
+        let tree = spar_hir_def::file_item_tree(&db, sf);
+        let scope = spar_hir_def::resolver::GlobalScope::from_trees(vec![tree]);
+        let inst = SystemInstance::instantiate(
+            &scope,
+            &Name::new("Hs"),
+            &Name::new("P"),
+            &Name::new("impl"),
+        );
+        assert!(inst.diagnostics.is_empty(), "{:?}", inst.diagnostics);
+        HandshakeTimingAnalysis.analyze(&inst)
+    }
+
+    /// Exactly one finding, of `severity`, whose message contains `text`.
+    fn one(diags: &[AnalysisDiagnostic], severity: Severity, text: &str) {
+        assert_eq!(diags.len(), 1, "{diags:#?}");
+        assert_eq!(diags[0].severity, severity, "{diags:#?}");
+        assert!(diags[0].message.contains(text), "{diags:#?}");
+    }
+
+    fn on_g(irr: &str) -> String {
+        format!("{ALL_TERMS}\n      Spar_Handshake::Time_To_Irrecoverable => {irr} applies to g;")
+    }
+
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn a_model_without_handshake_terms_has_no_findings() {
+        assert!(check("", "", "timed").is_empty());
+    }
+
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn a_component_sum_is_compared_with_its_bound() {
+        one(
+            &check(&on_g("100 ms"), "", "timed"),
+            Severity::Info,
+            "Margin 25.000 = 100.000 ms fits Time_To_Irrecoverable 100.000 ms with 0.000 ms to spare",
+        );
+        one(
+            &check(&on_g("120 ms"), "", "timed"),
+            Severity::Info,
+            "with 20.000 ms to spare",
+        );
+        one(
+            &check(&on_g("99 ms"), "", "timed"),
+            Severity::Error,
+            "100.000 ms exceeds Time_To_Irrecoverable 99.000 ms by 1.000 ms",
+        );
+    }
+
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn a_component_obligation_that_cannot_be_checked_is_not_passed() {
+        one(
+            &check(ALL_TERMS, "", "timed"),
+            Severity::Warning,
+            "no Time_To_Irrecoverable, so it holds no obligation",
+        );
+        // `s` is not an AADL time unit.
+        one(
+            &check(&on_g("1 s"), "", "timed"),
+            Severity::Error,
+            "Spar_Handshake::Time_To_Irrecoverable => '1 s' is not a time",
+        );
+        let no_recovery =
+            on_g("100 ms").replace("Spar_Handshake::Recovery_Time => 30 ms applies to g;", "");
+        one(
+            &check(&no_recovery, "", "timed"),
+            Severity::Error,
+            "not checked, Spar_Handshake::Recovery_Time not declared",
+        );
+    }
+
+    fn flow(recovery: &str, margin: &str, irr: &str) -> String {
+        format!(
+            " {{ Spar_Handshake::Recovery_Time => {recovery}; {margin} \
+             Spar_Handshake::Time_To_Irrecoverable => {irr}; }}"
+        )
+    }
+
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn a_flow_obligation_uses_the_flows_worst_case() {
+        let m = "Spar_Handshake::Margin => 6 ms;";
+        one(
+            &check("", &flow("30 ms", m, "50 ms"), "timed"),
+            Severity::Info,
+            "flow worst case 14.000 + Recovery_Time 30.000 + Margin 6.000 = 50.000 ms fits",
+        );
+        one(
+            &check("", &flow("30 ms", m, "49 ms"), "timed"),
+            Severity::Error,
+            "exceeds Time_To_Irrecoverable 49.000 ms by 1.000 ms",
+        );
+    }
+
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn a_flow_obligation_that_cannot_be_checked_is_not_passed() {
+        let m = "Spar_Handshake::Margin => 1 ms;";
+        one(
+            &check("", &flow("1 ms", m, "1 s"), "timed"),
+            Severity::Error,
+            "Spar_Handshake::Time_To_Irrecoverable => '1 s' is not a time",
+        );
+        one(
+            &check("", &flow("1 ms", "", "1 sec"), "timed"),
+            Severity::Error,
+            "not checked, Spar_Handshake::Margin not declared",
+        );
+        let doubled = format!("{m} Spar_Handshake::Check_Period => 1 ms;");
+        one(
+            &check("", &flow("1 ms", &doubled, "1 sec"), "timed"),
+            Severity::Error,
+            "Spar_Handshake::Check_Period declared on the flow",
+        );
+    }
+
+    // rivet: verifies REQ-HANDSHAKE-TIMING-001
+    #[test]
+    fn an_incomplete_flow_is_an_error_only_when_its_lower_bound_is_too_long() {
+        let m = "Spar_Handshake::Margin => 1 ms;";
+        one(
+            &check("", &flow("1 ms", m, "1 sec"), ""),
+            Severity::Warning,
+            "not checked, some elements on the flow carry no timing",
+        );
+        one(
+            &check("", &flow("1 sec", m, "1 sec"), ""),
+            Severity::Error,
+            "exceeds Time_To_Irrecoverable 1000.000 ms",
+        );
+    }
+}
