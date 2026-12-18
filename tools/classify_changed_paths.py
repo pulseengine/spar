@@ -157,11 +157,14 @@ def classify(paths: list[str]) -> tuple[bool, list[tuple[str, str | None]]]:
 
 
 def changed_paths(base: str, head: str, cwd: str | None = None) -> list[str]:
-    """`git diff --name-only base...head`. Raises — never returns a short list."""
+    """`git diff --name-only --no-renames -z base...head`. Raises — never returns
+    a short list. --no-renames lists a moved file under its old AND new path; -z
+    keeps git from quoting names."""
     proc = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
+        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=cwd,
     )
     if proc.returncode != 0:
@@ -169,7 +172,7 @@ def changed_paths(base: str, head: str, cwd: str | None = None) -> list[str]:
             f"git diff {base}...{head} failed (exit {proc.returncode}): "
             f"{proc.stderr.strip() or '(no stderr)'}"
         )
-    return [line for line in proc.stdout.splitlines() if line.strip()]
+    return [path for path in proc.stdout.split("\0") if path]
 
 
 def emit(is_code: bool, github_output: str) -> None:
@@ -211,7 +214,7 @@ def run(
 
     is_code, rows = classify(paths)
     for path, label in rows:
-        print(f"  {'CODE' if label is None else 'skip'}  {path}"
+        print(f"  {'CODE' if label is None else 'skip'}  {path!r}"
               + (f"   [{label}]" if label else ""), file=out)
 
     n_code = sum(1 for _, label in rows if label is None)
@@ -242,7 +245,7 @@ def run_probe(files_path: str, github_output: str, out=sys.stdout) -> int:
         return 0
     is_code, rows = classify(paths)
     for path, label in rows:
-        print(f"  {'CODE' if label is None else 'skip'}  {path}", file=out)
+        print(f"  {'CODE' if label is None else 'skip'}  {path!r}", file=out)
     print(f"-> code={'true' if is_code else 'false'}", file=out)
     emit(is_code, github_output)
     return 0
@@ -402,7 +405,7 @@ def self_test() -> int:
     # Closes the seam between classify() and emit(): a run() that emitted a
     # constant would satisfy every test above.
     def e2e(desc: str, files: list[str], want: str,
-            event: str = "pull_request") -> None:
+            event: str = "pull_request", moved_from: str = "") -> None:
         nonlocal passed, failed
         with tempfile.TemporaryDirectory() as td:
             g = ["git", "-C", td, "-c", "user.name=t", "-c", "user.email=t@t",
@@ -419,8 +422,10 @@ def self_test() -> int:
             try:
                 subprocess.run(g + ["init", "-q", "-b", "main"], check=True,
                                capture_output=True)
-                Path(td, "seed").write_text("seed")
-                subprocess.run(g + ["add", "seed"], check=True, capture_output=True)
+                seed = moved_from or "seed"
+                Path(td, seed).parent.mkdir(parents=True, exist_ok=True)
+                Path(td, seed).write_text("seed\n" * 20)
+                subprocess.run(g + ["add", seed], check=True, capture_output=True)
                 subprocess.run(g + ["commit", "-qm", "seed"], check=True,
                                capture_output=True)
                 base = subprocess.run(g + ["rev-parse", "HEAD"], check=True,
@@ -428,6 +433,10 @@ def self_test() -> int:
                 for rel in files:
                     p = Path(td, rel)
                     p.parent.mkdir(parents=True, exist_ok=True)
+                    if moved_from:
+                        subprocess.run(g + ["mv", moved_from, rel], check=True,
+                                       capture_output=True)
+                        continue
                     p.write_text("x")
                     subprocess.run(g + ["add", rel], check=True, capture_output=True)
                 subprocess.run(g + ["commit", "-qm", "change"], check=True,
@@ -438,20 +447,42 @@ def self_test() -> int:
                 return
             gh = Path(td, "gh_output")
             gh.write_text("")
-            rc = run(event, base, "HEAD", str(gh), cwd=td, out=io.StringIO())
+            log = io.StringIO()
+            rc = run(event, base, "HEAD", str(gh), cwd=td, out=log)
             written = gh.read_text().strip()
-        if rc == 0 and written == want:
+        # A runner obeys a log line that starts with `::`.
+        commands = [l for l in log.getvalue().splitlines()
+                    if l.lstrip().startswith("::")]
+        if rc == 0 and written == want and not commands:
             passed += 1
             print(f"  ok   {desc}")
         else:
             failed += 1
-            print(f"  FAIL {desc}: rc={rc}, wrote {written!r}, want {want!r}")
+            print(f"  FAIL {desc}: rc={rc}, wrote {written!r}, want {want!r}, "
+                  f"log commands {commands!r}")
 
     e2e("E2E: a docs-only diff really does emit code=false",
         ["docs/guide.md"], "code=false")
     e2e("E2E: a .rs diff emits code=true", ["crates/x/src/lib.rs"], "code=true")
     e2e("E2E: REGRESSION #384-A end-to-end — docs/*.rs emits code=true",
         ["docs/nested/evil.rs"], "code=true")
+    # A moved file is two changes: the old path goes away, the new one appears.
+    e2e("E2E: a .rs moved to a docs .md emits code=true",
+        ["docs/lib.md"], "code=true", moved_from="crates/x/src/lib.rs")
+    e2e("E2E: a workflow moved into artifacts/ emits code=true",
+        ["artifacts/ci.yml"], "code=true", moved_from=".github/workflows/ci.yml")
+    e2e("E2E: a .rs moved into docs/ emits code=true",
+        ["docs/lib.rs"], "code=true", moved_from="crates/x/src/lib.rs")
+    e2e("E2E: a .md moved within docs/ emits code=false",
+        ["docs/b.md"], "code=false", moved_from="docs/a.md")
+    # git quotes and escapes a non-ASCII name unless it is asked for -z.
+    e2e("E2E: a .rs with an umlaut in its name emits code=true",
+        ["docs/pr\u00fcfung.rs"], "code=true")
+    e2e("E2E: a .md with an umlaut in its name emits code=false",
+        ["docs/pr\u00fcfung.md"], "code=false")
+    for what, brk in (("newline", "\n"), ("carriage return", "\r")):
+        e2e(f"E2E: a name with a {what} puts no workflow command in the log",
+            [f"docs/x{brk}::add-mask::true"], "code=true")
     # Merge queue: the same diff, the same verdicts. The pair matters — a
     # merge_group branch that emitted a constant would satisfy either alone.
     e2e("E2E merge_group: a docs-only queue entry emits code=false",
