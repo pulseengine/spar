@@ -631,6 +631,9 @@ const WIT: &[(&str, &str)] = &[
     // The record field may be absent: WIT `option<T>`, Rust `Option<T>`.
     // Applies to a data subcomponent. #709 item 1e.
     ("Optional", "aadlboolean"),
+    // The WIT field name when the AADL one cannot be used (an AADL reserved
+    // word such as `mode`). Applies to a data subcomponent. #709 item 1f.
+    ("Name", "aadlstring"),
 ];
 
 /// Helper: collect properties from a table into the result vector.
@@ -1825,6 +1828,7 @@ mod tests {
             standard_property_type("wit", "Optional"),
             Some("aadlboolean")
         );
+        assert_eq!(standard_property_type("wit", "Name"), Some("aadlstring"));
         let scope =
             GlobalScope::from_trees(Vec::<std::sync::Arc<crate::item_tree::ItemTree>>::new());
         let result = scope.resolve_property(&Name::new("Wit"), &Name::new("Optional"));
@@ -1946,8 +1950,8 @@ mod tests {
         //   +2 for IPv4_Address, IPv6_Address (v0.10.x B-6, L3
         //   identity for the reconciler).
         // Spar_Handshake: +8 for the Eq. 3 timing terms (spar#749 b).
-        // Wit: +1 for Optional (#709 item 1e).
-        assert_eq!(all.len(), 148);
+        // Wit: +2 for Optional and Name (#709 items 1e and 1f).
+        assert_eq!(all.len(), 149);
     }
 
     #[test]

@@ -714,7 +714,7 @@ fn emitted_enum_crate_cargo_checks() {
 
 /// #709 item 1e fixture: a record whose optional fields are a scalar, a
 /// record and an enum, marshalled both ways through the process's imported
-/// functions.
+/// functions; `flight_mode` is renamed `mode` by Wit::Name (item 1f).
 const OPTION_AADL: &str = r#"
 package OptPkg
 public
@@ -745,6 +745,7 @@ public
       battery_v: data Base_Types::Float_32 {Wit::Optional => true;};
       position_ned: data Vec3.Impl {Wit::Optional => true;};
       phase: data Phase {Wit::Optional => true;};
+      flight_mode: data Base_Types::Unsigned_8 {Wit::Name => "mode";};
   end SensorFrame.Impl;
 
   thread Echo
@@ -783,11 +784,13 @@ end OptPkg;
 /// COMPILER-ENFORCED oracle for optional fields (opt-in, #709 item 1e): emit
 /// the crate and `cargo check` it against the real wit-bindgen output. A Rust
 /// field that is not `Option<T>` where the binding's is, or an optional record
-/// or enum copied without converting inside the `Option`, is a compile error.
+/// or enum copied without converting inside the `Option`, is a compile error;
+/// so is a renamed field (item 1f) whose Rust name differs from the binding's.
 ///
 /// `#[ignore]` (shells out to cargo). Run:
 ///   `cargo test -p spar-codegen --test lifecycle_bindings -- --ignored`
 // rivet: verifies REQ-CODEGEN-WIT-OPTION-001
+// rivet: verifies REQ-CODEGEN-WIT-FIELD-NAME-001
 #[test]
 #[ignore = "shells out to cargo check (network/disk); run with --ignored"]
 fn emitted_option_crate_cargo_checks() {
@@ -811,6 +814,10 @@ fn emitted_option_crate_cargo_checks() {
         .expect("a WIT file");
     assert!(wit.contains("position-ned: option<vec3>,"), "{wit}");
     assert!(wit.contains("phase: option<phase>,"), "{wit}");
+    assert!(
+        wit.contains("        mode: u8,\n"),
+        "Wit::Name field (#709 1f):\n{wit}"
+    );
 
     let root = std::env::temp_dir().join("spar-option-oracle");
     let _ = std::fs::remove_dir_all(&root);
