@@ -58,6 +58,15 @@ pub enum DataShape {
         element: Box<DataShape>,
         len: Option<u64>,
     },
+    /// A `data` type whose Data Modeling Annex `Data_Representation` is `Enum`,
+    /// with its `Enumerators` in declaration order (→ a WIT `enum`). `type_name`
+    /// is the data type's name and `qualified` its identity (`Pkg::Mode`), as
+    /// for a record. #709 item 1d.
+    Enum {
+        type_name: String,
+        qualified: String,
+        cases: Vec<String>,
+    },
     /// A `data` classifier with neither a `Data_Size` nor subcomponents, or one
     /// that does not resolve — opaque (codegen keeps its legacy handling).
     Opaque,
@@ -445,6 +454,11 @@ impl GlobalScope {
                 fields,
             };
         }
+        // An Enum representation with Enumerators = a WIT enum, whatever
+        // Data_Size it declares (#709 item 1d).
+        if let Some(e) = self.enum_of(from_package, classifier) {
+            return e;
+        }
         // A data type carrying Data_Size = a scalar.
         // A Boolean needs no Data_Size: 1 byte when it declares none.
         match self.scalar_of(from_package, classifier) {
@@ -463,6 +477,54 @@ impl GlobalScope {
             return array;
         }
         DataShape::Opaque
+    }
+
+    /// Resolve a `data` type whose Data Modeling Annex `Data_Representation` is
+    /// `Enum` into a [`DataShape::Enum`] holding its `Enumerators`, read child
+    /// first through `extends` like the other Data Modeling Annex properties.
+    /// Returns `None` when the representation is not `Enum` or no enumerator is
+    /// declared, so such a type keeps its legacy handling. #709 item 1d.
+    fn enum_of(&self, from_package: &Name, classifier: &ClassifierRef) -> Option<DataShape> {
+        use crate::item_tree::PropertyExpr;
+        let (decl_package, chain) = self.data_type_property_chain(from_package, classifier)?;
+        fn strings(expr: &PropertyExpr, out: &mut Vec<String>) {
+            match expr {
+                PropertyExpr::StringLit(s) => out.push(s.clone()),
+                PropertyExpr::List(items) => items.iter().for_each(|i| strings(i, out)),
+                _ => {}
+            }
+        }
+        let mut is_enum: Option<bool> = None;
+        let mut cases: Option<Vec<String>> = None;
+        for pa in chain {
+            let pn = pa.name.property_name.as_str();
+            if pn.eq_ignore_ascii_case("Data_Representation") {
+                // The value text holds the same literal as a typed `Enum`
+                // value, so one match on its last path segment covers both.
+                is_enum.get_or_insert_with(|| {
+                    let v = pa.value.rsplit("::").next().unwrap_or(&pa.value);
+                    v.trim().eq_ignore_ascii_case("Enum")
+                });
+            } else if pn.eq_ignore_ascii_case("Enumerators") {
+                cases.get_or_insert_with(|| {
+                    let mut out = Vec::new();
+                    if let Some(v) = &pa.typed_value {
+                        strings(v, &mut out);
+                    }
+                    out
+                });
+            }
+        }
+        let cases = cases.filter(|c| !c.is_empty())?;
+        if is_enum != Some(true) {
+            return None;
+        }
+        let type_name = classifier.type_name.to_string();
+        Some(DataShape::Enum {
+            qualified: format!("{decl_package}::{type_name}"),
+            type_name,
+            cases,
+        })
     }
 
     /// Resolve a `data` type whose Data Modeling Annex `Data_Representation` is

@@ -47,8 +47,45 @@ fn scalar_wit(bytes: u64, kind: ScalarKind) -> Option<&'static str> {
     }
 }
 
-/// One emitted WIT record definition: `(wit-type-name, [(field, wit-type)])`.
-type RecordDef = (String, Vec<(String, String)>);
+/// One emitted WIT type definition, in dependency order.
+enum TypeDef {
+    /// `record name { field: type, ... }`.
+    Record(String, Vec<(String, String)>),
+    /// `enum name { case, ... }` (#709 item 1d).
+    Enum(String, Vec<String>),
+}
+type RecordDef = TypeDef;
+
+/// Declare a WIT `enum` for an Enum data type once and return its WIT name.
+/// Two enumerators that kebab-case to one WIT case are refused, naming the
+/// data type by classifier. #709 item 1d.
+fn declare_enum(
+    type_name: &str,
+    qualified: &str,
+    cases: &[String],
+    out: &mut Vec<RecordDef>,
+    seen: &mut std::collections::BTreeSet<String>,
+    errors: &mut Vec<String>,
+) -> String {
+    let wit_name = wit_ident(type_name);
+    if !seen.insert(wit_name.clone()) {
+        return wit_name;
+    }
+    let mut by_case: BTreeMap<String, &str> = BTreeMap::new();
+    let mut wit_cases = Vec::with_capacity(cases.len());
+    for case in cases {
+        let w = wit_ident(case);
+        if let Some(first) = by_case.insert(w.clone(), case) {
+            errors.push(format!(
+                "enum `{qualified}`: enumerators `{first}` and `{case}` would both be WIT case `{w}`"
+            ));
+            continue;
+        }
+        wit_cases.push(w);
+    }
+    out.push(TypeDef::Enum(wit_name.clone(), wit_cases));
+    wit_name
+}
 
 /// Resolve a [`DataShape`] to the WIT type string used to reference it (a scalar
 /// keyword, a nested record name, or a `list<T[, N]>`), emitting any nested
@@ -77,6 +114,11 @@ fn shape_wit_type(
             qualified,
             fields,
         } => flatten_record(type_name, qualified, fields, out, seen, errors),
+        DataShape::Enum {
+            type_name,
+            qualified,
+            cases,
+        } => declare_enum(type_name, qualified, cases, out, seen, errors),
         DataShape::Array { element, len } => {
             let elem = shape_wit_type(element, out, seen, errors);
             match len {
@@ -133,7 +175,7 @@ fn flatten_record(
                 let nested = flatten_record(nested_tn, nested_q, nested_fields, out, seen, errors);
                 rows.push((wit_ident(field), nested));
             }
-            DataShape::Array { .. } => {
+            DataShape::Array { .. } | DataShape::Enum { .. } => {
                 let wit_ty = shape_wit_type(&f.shape, out, seen, errors);
                 rows.push((wit_ident(field), wit_ty));
             }
@@ -145,15 +187,15 @@ fn flatten_record(
     }
     // Pushed AFTER its nested records (post-order), so definitions are emitted
     // dependency-first.
-    out.push((wit_name.clone(), rows));
+    out.push(TypeDef::Record(wit_name.clone(), rows));
     wit_name
 }
 
 /// The WIT name of every record one process's interface uses (#709 item 1c),
 /// keyed by the record's qualified classifier (`Pkg::Type.Impl`). The value
 /// is the text the generators turn into names: [`wit_ident`] for WIT and
-/// `to_pascal_case` for the Rust struct, which is the name wit-bindgen derives
-/// from that WIT name.
+/// `rust_gen::bindgen_name` for the Rust type, which is the name wit-bindgen
+/// derives from that WIT name.
 ///
 /// A record is named by its data type alone (`vec3` for `Nav::Vec3.Impl`).
 /// When the interface uses several implementations of one data type, each is
@@ -182,6 +224,15 @@ impl RecordNames {
                     .collect(),
                 qualified,
             },
+            DataShape::Enum {
+                type_name,
+                qualified,
+                cases,
+            } => DataShape::Enum {
+                type_name: self.0.get(&qualified).cloned().unwrap_or(type_name),
+                qualified,
+                cases,
+            },
             DataShape::Array { element, len } => DataShape::Array {
                 element: Box::new(self.apply(*element)),
                 len,
@@ -209,16 +260,18 @@ pub(crate) fn record_names(
     let comp = inst.component(proc_idx);
     // qualified -> data type name, for every record reachable from a port.
     let mut found: BTreeMap<String, String> = BTreeMap::new();
+    // The qualified names in `found` that are enums, not records (#709 1d).
+    let mut enums: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut aliases: BTreeMap<String, String> = BTreeMap::new();
     for &fi in &comp.features {
         let Some(cref) = inst.features[fi].classifier.as_ref() else {
             continue;
         };
         let shape = scope.resolve_data_shape(&comp.package, cref);
-        if !matches!(shape, DataShape::Record { .. }) {
+        if !matches!(shape, DataShape::Record { .. } | DataShape::Enum { .. }) {
             aliases.insert(wit_ident(&cref.to_string()), cref.to_string());
         }
-        collect_records(&shape, &mut found);
+        collect_records(&shape, &mut found, &mut enums);
     }
     for &child_idx in &comp.children {
         let child = inst.component(child_idx);
@@ -227,7 +280,11 @@ pub(crate) fn record_names(
         }
         for &fi in &child.features {
             if let Some(cref) = inst.features[fi].classifier.as_ref() {
-                collect_records(&scope.resolve_data_shape(&child.package, cref), &mut found);
+                collect_records(
+                    &scope.resolve_data_shape(&child.package, cref),
+                    &mut found,
+                    &mut enums,
+                );
             }
         }
     }
@@ -246,6 +303,16 @@ pub(crate) fn record_names(
     for (wit_name, members) in &by_type {
         if let [(qualified, type_name)] = members.as_slice() {
             names.0.insert((*qualified).clone(), (*type_name).clone());
+            continue;
+        }
+        // An enum has no implementation to tell it apart by, so a WIT name an
+        // enum shares with any other type is refused.
+        if members.iter().any(|(q, _)| enums.contains(*q)) {
+            let list: Vec<String> = members.iter().map(|(q, _)| format!("`{q}`")).collect();
+            errors.insert(format!(
+                "{} would all be WIT type `{wit_name}`: rename one of the data types",
+                list.join(", ")
+            ));
             continue;
         }
         let packages: std::collections::BTreeSet<&str> = members
@@ -279,16 +346,26 @@ pub(crate) fn record_names(
     for (wit_name, claimants) in &by_name {
         if claimants.len() > 1 {
             let list: Vec<String> = claimants.iter().map(|q| format!("`{q}`")).collect();
+            let kind = if claimants.iter().any(|q| enums.contains(*q)) {
+                "type"
+            } else {
+                "record"
+            };
             errors.insert(format!(
-                "{} would all be WIT record `{wit_name}`: rename one of the data types",
+                "{} would all be WIT {kind} `{wit_name}`: rename one of the data types",
                 list.join(", ")
             ));
         }
     }
     for (name, classifier) in &aliases {
         if let Some(claimants) = by_name.get(name) {
+            let kind = if enums.contains(claimants[0]) {
+                "enum"
+            } else {
+                "record"
+            };
             errors.insert(format!(
-                "port type `{classifier}` and record `{}` would both declare WIT type `{name}`",
+                "port type `{classifier}` and {kind} `{}` would both declare WIT type `{name}`",
                 claimants[0]
             ));
         }
@@ -302,8 +379,13 @@ pub(crate) fn record_names(
     }
 }
 
-/// Every record in `shape`, nested ones included, as qualified -> type name.
-fn collect_records(shape: &DataShape, found: &mut BTreeMap<String, String>) {
+/// Every record and enum in `shape`, nested ones included, as qualified ->
+/// type name; the enums' qualified names also go into `enums`.
+fn collect_records(
+    shape: &DataShape,
+    found: &mut BTreeMap<String, String>,
+    enums: &mut std::collections::BTreeSet<String>,
+) {
     match shape {
         DataShape::Record {
             type_name,
@@ -312,11 +394,19 @@ fn collect_records(shape: &DataShape, found: &mut BTreeMap<String, String>) {
         } => {
             if found.insert(qualified.clone(), type_name.clone()).is_none() {
                 for f in fields {
-                    collect_records(&f.shape, found);
+                    collect_records(&f.shape, found, enums);
                 }
             }
         }
-        DataShape::Array { element, .. } => collect_records(element, found),
+        DataShape::Enum {
+            type_name,
+            qualified,
+            ..
+        } => {
+            found.insert(qualified.clone(), type_name.clone());
+            enums.insert(qualified.clone());
+        }
+        DataShape::Array { element, .. } => collect_records(element, found, enums),
         DataShape::Scalar { .. } | DataShape::Opaque => {}
     }
 }
@@ -438,6 +528,21 @@ pub fn generate_wit(
                     &mut errors,
                 );
             }
+            DataShape::Enum {
+                type_name,
+                qualified,
+                cases,
+            } => {
+                let wit_name = declare_enum(
+                    &type_name,
+                    &qualified,
+                    &cases,
+                    &mut record_defs,
+                    &mut seen,
+                    &mut errors,
+                );
+                port_types.insert(ty.clone(), wit_name);
+            }
             DataShape::Scalar { bytes, kind } => {
                 let wit_ty = scalar_wit(bytes, kind).unwrap_or(DEFAULT_WIT_TYPE);
                 aliases.push((ty.clone(), wit_ty.to_string()));
@@ -460,10 +565,20 @@ pub fn generate_wit(
     }
     // Emit record definitions dependency-first (nested before outer), then the
     // scalar / byte-buffer aliases.
-    for (rec_name, rows) in &record_defs {
-        wit.push_str(&format!("    record {rec_name} {{\n"));
-        for (fname, fty) in rows {
-            wit.push_str(&format!("        {fname}: {fty},\n"));
+    for def in &record_defs {
+        match def {
+            TypeDef::Record(rec_name, rows) => {
+                wit.push_str(&format!("    record {rec_name} {{\n"));
+                for (fname, fty) in rows {
+                    wit.push_str(&format!("        {fname}: {fty},\n"));
+                }
+            }
+            TypeDef::Enum(enum_name, cases) => {
+                wit.push_str(&format!("    enum {enum_name} {{\n"));
+                for case in cases {
+                    wit.push_str(&format!("        {case},\n"));
+                }
+            }
         }
         wit.push_str("    }\n");
     }

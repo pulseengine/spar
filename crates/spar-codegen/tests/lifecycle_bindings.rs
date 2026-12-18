@@ -590,6 +590,128 @@ fn emitted_dataplane_crate_cargo_checks() {
     );
 }
 
+/// #709 item 1d fixture: an enum port and a record with an enum field, both
+/// marshalled through the process's imported functions. FrameData is
+/// CamelCase so the Rust name must be wit-bindgen's (FrameData), not
+/// to_pascal_case's (Framedata). Inline rather than under test-data, where
+/// every first-party model needs rows from the OSATE oracle.
+const ENUM_AADL: &str = r#"
+package EnumPkg
+public
+  with Base_Types, Data_Model;
+
+  data PilotCommand
+    properties
+      Data_Model::Data_Representation => Enum;
+      Data_Model::Enumerators => ("arm", "request_takeoff", "terminate");
+  end PilotCommand;
+
+  data FrameData
+  end FrameData;
+
+  data implementation FrameData.Impl
+    subcomponents
+      seq: data Base_Types::Unsigned_32;
+      cmd: data PilotCommand;
+  end FrameData.Impl;
+
+  thread Echo
+    features
+      cin: in data port PilotCommand;
+      cout: out data port PilotCommand;
+      fin: in data port FrameData.Impl;
+      fout: out data port FrameData.Impl;
+  end Echo;
+
+  thread implementation Echo.Impl
+  end Echo.Impl;
+
+  process P
+    features
+      pcin: in data port PilotCommand;
+      pcout: out data port PilotCommand;
+      pfin: in data port FrameData.Impl;
+      pfout: out data port FrameData.Impl;
+  end P;
+
+  process implementation P.Impl
+    subcomponents
+      e: thread Echo.Impl;
+    connections
+      c1: port pcin -> e.cin;
+      c2: port e.cout -> pcout;
+      c3: port pfin -> e.fin;
+      c4: port e.fout -> pfout;
+  end P.Impl;
+
+  system Top
+  end Top;
+
+  system implementation Top.Impl
+    subcomponents
+      p: process P.Impl;
+  end Top.Impl;
+end EnumPkg;
+"#;
+
+/// COMPILER-ENFORCED oracle for enums (opt-in, #709 item 1d): emit the crate
+/// for an enum port and a record with an enum field, and `cargo check` it
+/// against the real wit-bindgen output. A Rust enum or struct name that differs
+/// from wit-bindgen's, a missing variant arm in a `From` bridge, or a field
+/// that is not converted is a compile error here.
+///
+/// `#[ignore]` (shells out to cargo). Run:
+///   `cargo test -p spar-codegen --test lifecycle_bindings -- --ignored`
+// rivet: verifies REQ-CODEGEN-WIT-ENUM-001
+#[test]
+#[ignore = "shells out to cargo check (network/disk); run with --ignored"]
+fn emitted_enum_crate_cargo_checks() {
+    use std::process::Command;
+
+    let (scope, inst) = build(ENUM_AADL, "EnumPkg", "Top", "Impl");
+    let config = CodegenConfig {
+        root_name: "en".into(),
+        output_dir: "out".into(),
+        format: OutputFormat::Both,
+        verify: None,
+        rivet: false,
+        dry_run: true,
+    };
+    let out = generate(&inst, &scope, &config).expect("codegen should succeed");
+    let wit = out
+        .files
+        .iter()
+        .find(|f| f.path.ends_with(".wit"))
+        .map(|f| f.content.as_str())
+        .expect("a WIT file");
+    assert!(wit.contains("enum pilot-command {"), "{wit}");
+    assert!(wit.contains("record frame-data {"), "{wit}");
+
+    let root = std::env::temp_dir().join("spar-enum-oracle");
+    let _ = std::fs::remove_dir_all(&root);
+    for f in &out.files {
+        let path = root.join(&f.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &f.content).unwrap();
+    }
+
+    let target_dir = std::env::temp_dir().join("spar-dataplane-target");
+    let status = Command::new("cargo")
+        .arg("check")
+        .current_dir(&root)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .status()
+        .expect("failed to spawn cargo check");
+
+    assert!(
+        status.success(),
+        "generated enum crate failed to `cargo check` (enum or record naming, or a \
+         bridge, does not match wit-bindgen); inspect {}",
+        root.display()
+    );
+}
+
 /// A model with an OPAQUE top-level port (a `data` type with no Data_Size and no
 /// subcomponents). This is the negative control for the no_alloc oracle: wit_gen
 /// deliberately keeps the `list<u8>` fallback here (P2a), so the generated WIT
