@@ -1,0 +1,16 @@
+[package]
+name = "spar-mutants-scope"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CI: decide whether the full mutation check must run on main, and judge the --lib pass in the merge queue"
+publish = false
+
+[[bin]]
+name = "mutants-scope"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true

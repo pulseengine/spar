@@ -8626,3 +8626,18 @@ artifacts:
       model: claude-opus-5-5
       timestamp: 2026-12-02T15:00:00Z
     release: v0.50.0
+
+  - id: REQ-CI-MUTANTS-SKIP-UNAFFECTED-001
+    type: requirement
+    title: "The full mutation check on main shall run only when something it depends on changed, and the merge queue shall apply the same command to the changed lines"
+    status: implemented
+    description: |-
+      After a push to main the full spar-analysis check shall run unless nothing it depends on changed since the last full run that finished. It depends on the crate, the workspace crates it uses (read from cargo metadata), Cargo.lock, Cargo.toml, .cargo, ci.yml, tools/check_mutants_report.py and tools/mutants-scope. A moved file shall count under its old and its new path. If nothing changed, the job shall repeat the last result, red or green, and name its commit and run. Any failed or unexpected lookup shall lead to a full run. A run that broke off shall not count as a result. The check shall run every Wednesday and on workflow_dispatch, whatever changed.
+      In the merge queue, the mutants of spar-analysis on the changed lines shall also be tested with the command main uses (`-- --lib`), with zero survivors. Without this, #753 passed the queue and turned main red with 293 survivors, because tests in another crate killed its mutants there.
+      Known limits: the queue pass sees changed lines only, so a weakened test still shows up on main first. A file outside the listed paths that a unit test or build script began to read would be noticed only by the weekly run. No unit test of these crates did so on 2026-12-18 (text search).
+    tags: [ci, mutation, infrastructure]
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-19T03:30:00Z
+    release: v0.51.0
