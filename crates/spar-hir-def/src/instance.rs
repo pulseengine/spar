@@ -292,10 +292,15 @@ impl Copied {
     }
 
     /// 256 bytes for the entries in the maps, and 8 for each character: the
-    /// text is kept, and its typed form takes several times as much.
+    /// text is kept, and its typed form takes several times as much. The name
+    /// is a key in up to four maps.
     fn add_property(&mut self, property: &crate::properties::PropertyValue) {
         self.add(256);
         self.add(property.value.len().saturating_mul(8));
+        let set = property.name.property_set.as_ref();
+        for part in set.into_iter().chain([&property.name.property_name]) {
+            self.add(part.as_str().len().saturating_mul(4));
+        }
     }
 
     fn add_modal(&mut self, modal: Option<&crate::properties::ModalBinding>) {
@@ -306,10 +311,21 @@ impl Copied {
     }
 
     fn add_source(&mut self, source: &PropertySource) {
-        if let PropertySource::Classifier { classifier }
-        | PropertySource::Implementation { classifier } = source
-        {
-            self.add(classifier.len());
+        match source {
+            PropertySource::Classifier { classifier }
+            | PropertySource::Implementation { classifier } => self.add(classifier.len()),
+            PropertySource::Refined {
+                subcomponent,
+                declared_in,
+            } => {
+                self.add(subcomponent.len());
+                self.add(declared_in.len());
+            }
+            PropertySource::ContainedUnresolved { path } => self.add(path.len()),
+            PropertySource::Inherited { origin, .. } => self.add_source(origin),
+            PropertySource::DeclaredLocal
+            | PropertySource::Contained { .. }
+            | PropertySource::Unrecorded => {}
         }
     }
 
@@ -2318,9 +2334,9 @@ impl<'a> Builder<'a> {
                     // Tracing may report each connection and its ends by name.
                     self.copied.add(conn_name.as_str().len());
                     for end in [&src, &dst].into_iter().flatten() {
-                        let subcomponent = end.subcomponent.as_ref();
-                        self.copied
-                            .add(subcomponent.map_or(0, |n| n.as_str().len()));
+                        for name in end.subcomponent.iter().chain([&end.feature]) {
+                            self.copied.add(name.as_str().len());
+                        }
                     }
                     self.copied.add(size_of_val(conn_in_modes.as_slice()));
                     let ci = self.connections.alloc(ConnectionInstance {
@@ -4019,7 +4035,7 @@ mod tests {
 
         let value = PropertyValue {
             name: crate::name::PropertyRef {
-                property_set: None,
+                property_set: Some(Name::new("Set")),
                 property_name: Name::new("P"),
             },
             value: "0123456789".to_string(),
@@ -4031,7 +4047,7 @@ mod tests {
             add(&mut copied);
             copied.bytes
         };
-        assert_eq!(count(&|c| c.add_property(&value)), 256 + 80);
+        assert_eq!(count(&|c| c.add_property(&value)), 256 + 80 + 12 + 4);
         let mut arena: Arena<ComponentInstance> = Arena::default();
         let modal = ModalBinding {
             mode_context: arena.alloc(ComponentInstance {
@@ -4056,11 +4072,29 @@ mod tests {
             }],
         };
         let two_names = 2 * size_of::<Name>();
-        assert_eq!(count(&|c| c.add_modal(Some(&modal))), two_names + 336);
+        assert_eq!(count(&|c| c.add_modal(Some(&modal))), two_names + 352);
         assert_eq!(count(&|c| c.add_modal(None)), 0);
         let classifier = "P::C".to_string();
-        let source = PropertySource::Classifier { classifier };
-        assert_eq!(count(&|c| c.add_source(&source)), 4);
+        let path = "a.b.c".to_string();
+        let refined = PropertySource::Refined {
+            subcomponent: "sub".to_string(),
+            declared_in: "C.i".to_string(),
+        };
+        for (source, bytes) in [
+            (PropertySource::Classifier { classifier }, 4),
+            (PropertySource::ContainedUnresolved { path }, 5),
+            (refined.clone(), 6),
+            (
+                PropertySource::Inherited {
+                    ancestor: modal.mode_context,
+                    origin: Box::new(refined),
+                },
+                6,
+            ),
+            (PropertySource::DeclaredLocal, 0),
+        ] {
+            assert_eq!(count(&|c| c.add_source(&source)), bytes, "{source:?}");
+        }
     }
 
     #[test]

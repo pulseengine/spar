@@ -250,6 +250,28 @@ fn data_copied_into_each_instance() {
             copies("", &format!(" {{ {value}; }}"), ""),
         ),
         (
+            "the name of a property",
+            copies(
+                &format!("    properties\n      My_Set::{long} => 1;"),
+                "",
+                "",
+            ),
+        ),
+        (
+            "the names of the ends of a connection",
+            copies(
+                "",
+                "",
+                &format!(
+                    "    connections\n{}",
+                    (0..600)
+                        .map(|c| format!("      c{c} : port d.{long} -> d.{long};\n"))
+                        .collect::<String>()
+                ),
+            )
+            .replace("[600]", "[1]"),
+        ),
+        (
             "an inherited property",
             copies(
                 "",
