@@ -8626,3 +8626,20 @@ artifacts:
       model: claude-opus-5-5
       timestamp: 2026-12-02T15:00:00Z
     release: v0.50.0
+
+  - id: REQ-INSTANCE-LIMIT-001
+    type: requirement
+    title: Instantiation shall refuse a model that expands to more instances than a limit, and shall never return a part of one
+    status: implemented
+    description: |-
+      Array sizes, nested subcomponents, nested feature groups and connections between arrays each multiply, so a short model can expand to more instances than fit in memory. IMPLEMENTED: SystemInstance::try_instantiate takes a limit and returns TooManyInstances when the model is over it. It is an error and not a diagnostic because most commands do not read instance diagnostics, and an analysis of a part of a model could report that everything is fine. Three things are held to the limit, each on its own. (1) Everything expanded from declarations: components, features, members of feature groups, connections, flows and modes. It is checked before each component and each feature, so the expansion stops within one component of the limit. (2) The end-to-end connections, together with the members of connected feature groups that match nothing, each of which is reported. All_To_All pairs are counted before they are allocated, and the search for sources and destinations stops at one more than fits, so paths that multiply from level to level are not followed to their end. (3) The data copied into the instances, at 1 KiB for each allowed instance and never less than 1 MiB: every instance has its own copy of its properties, its error models, its names and its lists of modes, and every system operation mode lists every component that has modes. The number of instances says little about these. A property counts as 256 bytes and 8 for each character, so this is an estimate of the memory and not a measurement. The default is 500000 instances. spar takes --max-instances <n> with any command, and every command instantiates through one function, so none can skip the limit: over it, spar prints the error, exits 1 and writes nothing to stdout. spar-mcp returns MODEL_TOO_LARGE; spar-wasm returns its existing no-root error with the reason. SystemInstance::instantiate keeps its signature and panics over the default limit; Database::instantiate returns None, and Database::try_instantiate gives the reason.
+      NOT CLAIMED: a limit on time. Matching the members of two feature groups on one connection compares each with each. A limit on the data of one declaration: it is checked between declarations, so a single one can go over by its own size. The number of system operation modes keeps its own cap (MAX_SOMS), which cuts the list off with a diagnostic.
+    tags: [instance, cli, robustness]
+    links:
+      - type: traces-to
+        target: REQ-CLI-INSTANCE-EXITCODE-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-19T04:40:00Z
+    release: v0.51.0

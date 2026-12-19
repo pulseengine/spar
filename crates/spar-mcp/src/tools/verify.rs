@@ -108,6 +108,7 @@ fn classify_error(e: &spar_cli::moves::MovesError) -> &'static str {
         M::Io(..) => "MODEL_NOT_FOUND",
         M::Parse(..) => "BAD_INPUT",
         M::UnknownRoot(..) => "MODEL_NOT_FOUND",
+        M::TooManyInstances(..) => "MODEL_TOO_LARGE",
         M::UnknownComponent(..) | M::ComponentNotInVariant { .. } => "COMPONENT_NOT_FOUND",
         M::UnknownTarget(..) | M::TargetNotInVariant { .. } => "COMPONENT_NOT_FOUND",
         M::TargetNotProcessor { .. } => "TARGET_INCOMPATIBLE",
