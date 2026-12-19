@@ -257,8 +257,10 @@ impl std::fmt::Display for TooManyInstances {
         write!(
             f,
             "the model expands to more than {} instances (components, features, connections, \
-             flows and modes); check its array sizes and nested subcomponents",
-            self.limit
+             flows and modes), or copies more than {} KiB of properties, names and modes into \
+             them; check its array sizes and nested subcomponents",
+            self.limit,
+            Copied::new(self.limit).limit / 1024
         )
     }
 }
@@ -268,6 +270,70 @@ impl std::error::Error for TooManyInstances {}
 /// The limit when the caller gives none. A component takes about 0.6 kB, so
 /// this is a few hundred megabytes.
 pub const DEFAULT_MAX_INSTANCES: usize = 500_000;
+
+/// The bytes copied from declarations into instances, at most 1 KiB for each
+/// allowed instance and never less than 1 MiB. The number of instances alone
+/// says little: each has its own copy of its properties, which can be long.
+struct Copied {
+    bytes: usize,
+    limit: usize,
+}
+
+impl Copied {
+    fn new(max_instances: usize) -> Self {
+        Self {
+            bytes: 0,
+            limit: max_instances.max(1024).saturating_mul(1024),
+        }
+    }
+
+    fn add(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+
+    /// 256 bytes for the entries in the maps, and 8 for each character: the
+    /// text is kept, and its typed form takes several times as much.
+    fn add_property(&mut self, property: &crate::properties::PropertyValue) {
+        self.add(256);
+        self.add(property.value.len().saturating_mul(8));
+    }
+
+    fn add_modal(&mut self, modal: Option<&crate::properties::ModalBinding>) {
+        for value in modal.iter().flat_map(|m| &m.values) {
+            self.add(size_of_val(value.in_modes.as_slice()));
+            self.add_property(&value.value);
+        }
+    }
+
+    fn add_source(&mut self, source: &PropertySource) {
+        if let PropertySource::Classifier { classifier }
+        | PropertySource::Implementation { classifier } = source
+        {
+            self.add(classifier.len());
+        }
+    }
+
+    fn add_emv2(&mut self, model: &spar_annex::emv2::Emv2Model) {
+        self.add(size_of_val(model.propagations.as_slice()));
+        self.add(size_of_val(model.flows.as_slice()));
+        let propagations = model.propagations.iter();
+        let flows = model.flows.iter();
+        let texts = propagations
+            .flat_map(|p| p.error_types.iter().chain([&p.feature]))
+            .chain(flows.flat_map(|f| {
+                let points = [&f.name, &f.point].into_iter().chain(&f.target_point);
+                f.error_types.iter().chain(points)
+            }));
+        for text in texts {
+            self.add(size_of::<String>());
+            self.add(text.len());
+        }
+    }
+
+    fn is_over(&self) -> bool {
+        self.bytes > self.limit
+    }
+}
 
 impl SystemInstance {
     /// [`Self::try_instantiate`] with [`DEFAULT_MAX_INSTANCES`].
@@ -297,7 +363,8 @@ impl SystemInstance {
     /// Array sizes, nested subcomponents, nested feature groups and connections
     /// between arrays each multiply, so a short model can expand without
     /// practical bound. `max_instances` bounds everything that is expanded
-    /// from declarations, and separately the end-to-end connections.
+    /// from declarations, and separately the end-to-end connections. The data
+    /// copied into them is bounded too, at 1 KiB for each allowed instance.
     pub fn try_instantiate(
         scope: &GlobalScope,
         root_package: &Name,
@@ -331,6 +398,8 @@ impl SystemInstance {
             max_depth: 100,
             max_instances,
             group_members: 0,
+            copied: Copied::new(max_instances),
+            diagnostics_counted: 0,
         };
 
         // STPA-REQ-012: Detect circular containment before instantiation.
@@ -365,6 +434,9 @@ impl SystemInstance {
         // component declares none (REQ-AADL-PROPERTY-INHERIT-001). After the
         // applies-to pass, because `applies to` values land on ancestors too.
         builder.inherit_properties();
+        if builder.is_over_limit() {
+            return Err(too_many);
+        }
 
         let mut instance = SystemInstance {
             root: root_idx,
@@ -385,7 +457,7 @@ impl SystemInstance {
         };
         instance.trace_connections(max_instances)?;
         instance.expand_group_connections(scope, max_instances)?;
-        instance.compute_soms();
+        instance.expand_soms(max_instances)?;
         Ok(instance)
     }
 
@@ -696,6 +768,12 @@ impl SystemInstance {
     /// for every modal subcomponent. If no component has modes, no SOMs are produced.
     /// The total is capped at [`Self::MAX_SOMS`] to prevent combinatorial explosion.
     pub fn compute_soms(&mut self) {
+        self.expand_soms(usize::MAX).expect("there is no limit");
+    }
+
+    /// [`Self::compute_soms`] with a limit on the size of all of them. Every
+    /// one lists every modal component, so their number alone does not bound it.
+    fn expand_soms(&mut self, limit: usize) -> Result<(), TooManyInstances> {
         // Collect all components that have at least one mode.
         // Each entry: (component_instance_idx, vec of mode_instance_idx)
         let modal_components: Vec<(ComponentInstanceIdx, Vec<ModeInstanceIdx>)> = self
@@ -712,7 +790,25 @@ impl SystemInstance {
 
         if modal_components.is_empty() {
             self.system_operation_modes = Vec::new();
-            return;
+            return Ok(());
+        }
+
+        // The size of one of them, over the components the loop below reaches.
+        let mut count = 1usize;
+        let mut one = Copied::new(limit);
+        for (_, modes) in &modal_components {
+            count = count.saturating_mul(modes.len());
+            one.add(size_of::<(ComponentInstanceIdx, ModeInstanceIdx)>());
+            let names = modes.iter().map(|&m| self.mode_instances[m].name.as_str());
+            one.add(names.map(str::len).max().unwrap_or(0));
+            if count > Self::MAX_SOMS {
+                break;
+            }
+        }
+        let mut all = Copied::new(limit);
+        all.add(one.bytes.saturating_mul(count.min(Self::MAX_SOMS)));
+        if all.is_over() {
+            return Err(TooManyInstances { limit });
         }
 
         // Check product size before computing to avoid unnecessary work.
@@ -731,6 +827,13 @@ impl SystemInstance {
         let mut soms: Vec<Vec<(ComponentInstanceIdx, ModeInstanceIdx)>> = vec![vec![]];
 
         for (comp_idx, mode_indices) in &modal_components {
+            // One mode adds no combination, so there is nothing to copy.
+            if let [only] = mode_indices.as_slice() {
+                for selection in &mut soms {
+                    selection.push((*comp_idx, *only));
+                }
+                continue;
+            }
             let mut next =
                 Vec::with_capacity((soms.len() * mode_indices.len()).min(Self::MAX_SOMS + 1));
             for existing in &soms {
@@ -783,6 +886,7 @@ impl SystemInstance {
                 }
             })
             .collect();
+        Ok(())
     }
 
     /// Compute semantic (end-to-end) connection instances by tracing connections
@@ -1087,6 +1191,7 @@ impl SystemInstance {
     ) -> Result<(), TooManyInstances> {
         let mut expanded = Vec::new();
         let mut fg_unmatched_diags = Vec::new();
+        let mut copied = Copied::new(limit);
 
         // Collect connection indices to avoid borrow conflicts.
         let all_conn_indices: Vec<ConnectionInstanceIdx> =
@@ -1145,6 +1250,8 @@ impl SystemInstance {
                             &dst_feat.name,
                         );
 
+                        copied.add(src_full_name.as_str().len());
+                        copied.add(dst_full_name.as_str().len());
                         expanded.push(SemanticConnection {
                             name: Name::new(&format!("{}.{}", conn_name, src_feat.name)),
                             kind: feature_kind_to_connection_kind(src_feat.kind),
@@ -1165,9 +1272,13 @@ impl SystemInstance {
                         path: vec![conn_name.clone(), src_feat.name.clone()],
                     });
                 }
-            }
-            if self.semantic_connections.len() + expanded.len() > limit {
-                return Err(TooManyInstances { limit });
+                copied.add(conn_name.as_str().len());
+                copied.add(src_feat.name.as_str().len());
+                let results =
+                    self.semantic_connections.len() + expanded.len() + fg_unmatched_diags.len();
+                if results > limit || copied.is_over() {
+                    return Err(TooManyInstances { limit });
+                }
             }
         }
 
@@ -1831,6 +1942,9 @@ struct Builder<'a> {
     /// Members of every instantiated feature group. They are expanded later,
     /// per connection, but have to be bounded with the rest.
     group_members: usize,
+    copied: Copied,
+    /// How many of `diagnostics` are in `copied`.
+    diagnostics_counted: usize,
 }
 
 /// A property association queued for its `applies to` target: the declaring
@@ -1849,7 +1963,13 @@ type PendingAppliesTo = (
 impl<'a> Builder<'a> {
     /// Checked before each component and each feature, so the model is at most
     /// one component's declarations over the limit when the expansion stops.
-    fn is_over_limit(&self) -> bool {
+    fn is_over_limit(&mut self) -> bool {
+        for diagnostic in &self.diagnostics[self.diagnostics_counted..] {
+            self.copied.add(size_of_val(diagnostic));
+            self.copied.add(size_of_val(diagnostic.path.as_slice()));
+            self.copied.add(diagnostic.message.len());
+        }
+        self.diagnostics_counted = self.diagnostics.len();
         let instances = self.components.len()
             + self.features.len()
             + self.connections.len()
@@ -1858,7 +1978,7 @@ impl<'a> Builder<'a> {
             + self.mode_instances.len()
             + self.mode_transition_instances.len()
             + self.group_members;
-        instances > self.max_instances
+        instances > self.max_instances || self.copied.is_over()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1961,6 +2081,7 @@ impl<'a> Builder<'a> {
                             .eq_ignore_ascii_case(fname.as_str())
                     });
                     if let Some(f) = target {
+                        self.copied.add(size_of_val(fsegs.as_slice()));
                         self.flow_instances[f].impl_segments = Some(fsegs);
                     }
                 }
@@ -1986,6 +2107,8 @@ impl<'a> Builder<'a> {
                         if self.is_over_limit() {
                             break;
                         }
+                        self.copied.add(sub_name.as_str().len());
+                        self.copied.add(size_of_val(sub_in_modes.as_slice()));
                         let array_index = if is_array { Some(array_i + 1) } else { None };
                         let instance_name = if let Some(i) = array_index {
                             Name::new(&format!("{}[{}]", sub_name, i))
@@ -2192,6 +2315,14 @@ impl<'a> Builder<'a> {
                         }
                     }
 
+                    // Tracing may report each connection and its ends by name.
+                    self.copied.add(conn_name.as_str().len());
+                    for end in [&src, &dst].into_iter().flatten() {
+                        let subcomponent = end.subcomponent.as_ref();
+                        self.copied
+                            .add(subcomponent.map_or(0, |n| n.as_str().len()));
+                    }
+                    self.copied.add(size_of_val(conn_in_modes.as_slice()));
                     let ci = self.connections.alloc(ConnectionInstance {
                         name: conn_name,
                         kind: conn_kind,
@@ -2220,6 +2351,7 @@ impl<'a> Builder<'a> {
                                 None,
                                 &mut map,
                                 &mut self.pending_applies_to,
+                                &mut self.copied,
                                 PropertySource::DeclaredLocal,
                             );
                         }
@@ -2251,10 +2383,12 @@ impl<'a> Builder<'a> {
                                 None,
                                 &mut properties,
                                 &mut ignored_applies_to,
+                                &mut self.copied,
                                 PropertySource::DeclaredLocal,
                             );
                         }
                     }
+                    self.copied.add(size_of_val(segments.as_slice()));
                     self.end_to_end_flows.alloc(EndToEndFlowInstance {
                         name: e2e_name,
                         owner: idx,
@@ -2287,6 +2421,7 @@ impl<'a> Builder<'a> {
 
                 // Instantiate mode transitions from the implementation
                 for (mt_name, mt_source, mt_dest, mt_triggers) in impl_mt_data {
+                    self.copied.add(size_of_val(mt_triggers.as_slice()));
                     let mti = self
                         .mode_transition_instances
                         .alloc(ModeTransitionInstance {
@@ -2891,7 +3026,9 @@ impl<'a> Builder<'a> {
             )
         {
             for &sub in &ct.emv2 {
-                models.push(tree.emv2_subclauses[sub].model.clone());
+                let model = &tree.emv2_subclauses[sub].model;
+                self.copied.add_emv2(model);
+                models.push(model.clone());
             }
         }
         if let Some(loc) = impl_loc
@@ -2901,7 +3038,9 @@ impl<'a> Builder<'a> {
             )
         {
             for &sub in &ci.emv2 {
-                models.push(tree.emv2_subclauses[sub].model.clone());
+                let model = &tree.emv2_subclauses[sub].model;
+                self.copied.add_emv2(model);
+                models.push(model.clone());
             }
         }
         if !models.is_empty() {
@@ -2993,6 +3132,7 @@ impl<'a> Builder<'a> {
                     break;
                 }
                 self.group_members += group_size;
+                self.copied.add(name.as_str().len());
                 let feat_array_index = if feat_is_array { Some(fi_i + 1) } else { None };
                 let feat_instance_name = if let Some(i) = feat_array_index {
                     Name::new(&format!("{}[{}]", name, i))
@@ -3041,6 +3181,7 @@ impl<'a> Builder<'a> {
                             None,
                             &mut map,
                             &mut self.pending_applies_to,
+                            &mut self.copied,
                             PropertySource::DeclaredLocal,
                         );
                     }
@@ -3080,6 +3221,7 @@ impl<'a> Builder<'a> {
         // Instantiate mode transitions
         let mut mt_indices = Vec::new();
         for (name, source, destination, triggers) in mt_data {
+            self.copied.add(size_of_val(triggers.as_slice()));
             let mti = self
                 .mode_transition_instances
                 .alloc(ModeTransitionInstance {
@@ -3215,6 +3357,7 @@ impl<'a> Builder<'a> {
                         Some(idx),
                         &mut map,
                         &mut self.pending_applies_to,
+                        &mut self.copied,
                         PropertySource::Classifier { classifier },
                     );
                 }
@@ -3235,6 +3378,7 @@ impl<'a> Builder<'a> {
                         Some(idx),
                         &mut map,
                         &mut self.pending_applies_to,
+                        &mut self.copied,
                         PropertySource::Implementation { classifier },
                     );
                 }
@@ -3296,6 +3440,7 @@ impl<'a> Builder<'a> {
                         Some(mode_context),
                         map,
                         &mut self.pending_applies_to,
+                        &mut self.copied,
                         source,
                     );
                 }
@@ -3329,6 +3474,7 @@ impl<'a> Builder<'a> {
                         Some(idx),
                         &mut map,
                         &mut self.pending_applies_to,
+                        &mut self.copied,
                         PropertySource::Classifier { classifier },
                     );
                 }
@@ -3381,6 +3527,7 @@ impl<'a> Builder<'a> {
         mode_context: Option<ComponentInstanceIdx>,
         map: &mut PropertyMap,
         pending: &mut Vec<PendingAppliesTo>,
+        copied: &mut Copied,
         source: PropertySource,
     ) {
         let prop = crate::properties::PropertyValue {
@@ -3407,8 +3554,12 @@ impl<'a> Builder<'a> {
                     })
                     .collect(),
             });
+        copied.add_property(&prop);
+        copied.add_modal(modal.as_ref());
+        copied.add_source(&source);
         match pa.applies_to.as_deref() {
             Some(path) if !path.trim().is_empty() => {
+                copied.add(path.len());
                 pending.push((owner, path.to_string(), prop, modal));
             }
             _ => map.add_modal(prop, source, modal, None),
@@ -3443,6 +3594,9 @@ impl<'a> Builder<'a> {
     fn resolve_pending_applies_to(&mut self) {
         let pending = std::mem::take(&mut self.pending_applies_to);
         for (owner, path, prop, modal) in pending {
+            if self.is_over_limit() {
+                return;
+            }
             // AS5506D §11.3: a `contained_property_association`'s `applies to`
             // clause is a LIST of containment paths —
             //   `applies to` contained_model_element_path { `,` contained_model_element_path }*
@@ -3469,6 +3623,9 @@ impl<'a> Builder<'a> {
                 // path the author actually wrote rather than the joined string.
                 many => {
                     for element in many {
+                        if self.is_over_limit() {
+                            return;
+                        }
                         self.attach_applies_to(owner, element, prop.clone(), modal.clone());
                     }
                 }
@@ -3566,6 +3723,17 @@ impl<'a> Builder<'a> {
                                 // modes, still named by its declarer, AND
                                 // with its provenance.
                                 let modal = map.modal_for_key(key).cloned();
+                                for value in values {
+                                    self.copied.add_property(value);
+                                }
+                                for origin in &origins {
+                                    self.copied.add_source(origin);
+                                }
+                                self.copied.add_modal(modal.as_ref());
+                                // The caller reports it.
+                                if self.copied.is_over() {
+                                    return;
+                                }
                                 additions.push((
                                     idx,
                                     key.clone(),
@@ -3601,6 +3769,9 @@ impl<'a> Builder<'a> {
         prop: crate::properties::PropertyValue,
         modal: Option<crate::properties::ModalBinding>,
     ) {
+        self.copied.add_property(&prop);
+        self.copied.add_modal(modal.as_ref());
+        self.copied.add(path.len());
         match self.resolve_applies_to_path(owner, path) {
             AppliesTarget::Component(target) => {
                 // The value's `reference (...)` terms resolve from `owner`,
@@ -3832,6 +4003,65 @@ mod tests {
     }
 
     // ── array_element_count tests ─────────────────────────────────────
+
+    // rivet: verifies REQ-INSTANCE-LIMIT-001
+    #[test]
+    fn copied_bytes_are_counted_and_compared_exactly() {
+        use crate::properties::{ModalBinding, ModalValue, PropertyValue};
+
+        let mut copied = Copied::new(1);
+        assert_eq!(copied.limit, 1024 * 1024, "never less than 1 MiB");
+        copied.add(1024 * 1024);
+        assert!(!copied.is_over());
+        copied.add(1);
+        assert!(copied.is_over());
+        assert_eq!(Copied::new(2000).limit, 2000 * 1024);
+
+        let value = PropertyValue {
+            name: crate::name::PropertyRef {
+                property_set: None,
+                property_name: Name::new("P"),
+            },
+            value: "0123456789".to_string(),
+            typed_expr: None,
+            is_append: false,
+        };
+        let count = |add: &dyn Fn(&mut Copied)| {
+            let mut copied = Copied::new(1);
+            add(&mut copied);
+            copied.bytes
+        };
+        assert_eq!(count(&|c| c.add_property(&value)), 256 + 80);
+        let mut arena: Arena<ComponentInstance> = Arena::default();
+        let modal = ModalBinding {
+            mode_context: arena.alloc(ComponentInstance {
+                name: Name::new("c"),
+                category: ComponentCategory::System,
+                type_name: Name::new("C"),
+                impl_name: None,
+                package: Name::new("P"),
+                parent: None,
+                children: Vec::new(),
+                features: Vec::new(),
+                connections: Vec::new(),
+                flows: Vec::new(),
+                modes: Vec::new(),
+                mode_transitions: Vec::new(),
+                array_index: None,
+                in_modes: Vec::new(),
+            }),
+            values: vec![ModalValue {
+                in_modes: vec![Name::new("m"), Name::new("n")],
+                value,
+            }],
+        };
+        let two_names = 2 * size_of::<Name>();
+        assert_eq!(count(&|c| c.add_modal(Some(&modal))), two_names + 336);
+        assert_eq!(count(&|c| c.add_modal(None)), 0);
+        let classifier = "P::C".to_string();
+        let source = PropertySource::Classifier { classifier };
+        assert_eq!(count(&|c| c.add_source(&source)), 4);
+    }
 
     #[test]
     fn test_array_element_count_empty_dims() {
