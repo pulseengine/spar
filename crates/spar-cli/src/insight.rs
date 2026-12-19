@@ -7,7 +7,6 @@
 use std::fs;
 use std::process;
 
-use spar_hir_def::instance::SystemInstance;
 use spar_hir_def::{GlobalScope, HirDefDatabase, Name, file_item_tree};
 use spar_insight::{analyze, parse_ctf};
 
@@ -118,7 +117,7 @@ fn cmd_verify_trace(args: &[String]) {
         trees.push(file_item_tree(&db, sf));
     }
     let scope = GlobalScope::from_trees(trees);
-    let instance = SystemInstance::instantiate(
+    let instance = crate::instantiate_or_exit(
         &scope,
         &Name::new(&pkg_name),
         &Name::new(&type_name),

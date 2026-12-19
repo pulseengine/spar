@@ -91,8 +91,48 @@ fn die_unresolvable_root(root: &str, db: &spar_hir::Database) -> ! {
     std::process::exit(2);
 }
 
+/// Exit 1 if the model is over the limit: a part of it must not be analyzed.
+fn die_too_many_instances(e: spar_hir_def::instance::TooManyInstances) -> ! {
+    eprintln!("error: {e}");
+    eprintln!("       raise the limit with --max-instances <n>");
+    process::exit(1);
+}
+
+/// Every command instantiates through here, so none can skip the limit.
+fn instantiate_or_exit(
+    scope: &spar_hir_def::GlobalScope,
+    package: &spar_hir_def::Name,
+    type_name: &spar_hir_def::Name,
+    impl_name: &spar_hir_def::Name,
+) -> spar_hir_def::instance::SystemInstance {
+    spar_hir_def::instance::SystemInstance::try_instantiate(
+        scope,
+        package,
+        type_name,
+        impl_name,
+        spar_cli::load::max_instances(),
+    )
+    .unwrap_or_else(|e| die_too_many_instances(e))
+}
+
+/// Take `--max-instances <n>` out of the arguments. It is read here because it
+/// means the same for every command that instantiates a model.
+fn take_max_instances(args: &mut Vec<String>) {
+    let Some(at) = args.iter().position(|a| a == "--max-instances") else {
+        return;
+    };
+    let value = args.get(at + 1).and_then(|v| v.parse().ok());
+    let Some(value) = value.filter(|v| *v > 0) else {
+        eprintln!("--max-instances needs a whole number above 0");
+        process::exit(2);
+    };
+    args.drain(at..at + 2);
+    let _ = spar_cli::load::MAX_INSTANCES.set(value);
+}
+
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    take_max_instances(&mut args);
 
     if args.len() < 2 {
         print_usage();
@@ -325,6 +365,11 @@ fn print_usage() {
     eprintln!("  {:<width$}  Print this help and exit", "--help");
     eprintln!();
     eprintln!("Options:");
+    eprintln!(
+        "  --max-instances <n>  with any command that takes --root: refuse a model that expands \
+         to more than n instances (default {})",
+        spar_hir_def::instance::DEFAULT_MAX_INSTANCES
+    );
     eprintln!("  parse    [--tree] <file...>");
     eprintln!("  items    [--format text|json] <file...>");
     eprintln!("  instance --root Package::Type.Impl [--format text|json] [--analyze] <file...>");
@@ -810,7 +855,8 @@ fn cmd_instance(args: &[String]) {
     // parser rejected (a feature named `out` used to vanish and exit 0).
     let sources = load_sources_or_exit("instance", &files);
     let hir_db = spar_hir::Database::from_aadl(&sources);
-    let Some(instance) = hir_db.instantiate(&root) else {
+    let instance = hir_db.try_instantiate(&root, spar_cli::load::max_instances());
+    let Some(instance) = instance.unwrap_or_else(|e| die_too_many_instances(e)) else {
         die_unresolvable_root(&root, &hir_db);
     };
 
@@ -830,7 +876,7 @@ fn cmd_instance(args: &[String]) {
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
 
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -1055,7 +1101,7 @@ fn cmd_analyze(args: &[String]) {
     }
 
     // Instantiate root system
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -1100,7 +1146,8 @@ fn cmd_analyze(args: &[String]) {
             // Build HIR database for package data
             let sources: Vec<_> = files.iter().map(|f| (f.clone(), read_file(f))).collect();
             let hir_db = spar_hir::Database::from_aadl(&sources);
-            let Some(instance) = hir_db.instantiate(&root) else {
+            let instance = hir_db.try_instantiate(&root, spar_cli::load::max_instances());
+            let Some(instance) = instance.unwrap_or_else(|e| die_too_many_instances(e)) else {
                 die_unresolvable_root(&root, &hir_db);
             };
             let instance_tree = Some(instance.to_serializable());
@@ -1219,7 +1266,7 @@ fn cmd_allocate(args: &[String]) {
 
     // Build global scope and instantiate
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -1659,7 +1706,7 @@ fn cmd_modes(args: &[String]) {
     }
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -1929,7 +1976,7 @@ fn cmd_emit(args: &[String]) {
             })
             .collect();
         let scope = spar_hir_def::GlobalScope::from_trees(trees);
-        let inst = spar_hir_def::instance::SystemInstance::instantiate(
+        let inst = instantiate_or_exit(
             &scope,
             &spar_hir_def::Name::new(&pkg_name),
             &spar_hir_def::Name::new(&type_name),
@@ -1976,7 +2023,7 @@ fn cmd_emit(args: &[String]) {
         }
         let model = declaring.into_iter().next();
         let scope = spar_hir_def::GlobalScope::from_trees(trees);
-        let inst = spar_hir_def::instance::SystemInstance::instantiate(
+        let inst = instantiate_or_exit(
             &scope,
             &spar_hir_def::Name::new(&pkg_name),
             &spar_hir_def::Name::new(&type_name),
@@ -2032,7 +2079,7 @@ fn cmd_emit(args: &[String]) {
             trees.push(spar_hir_def::file_item_tree(&db, sf));
         }
         let scope = spar_hir_def::GlobalScope::from_trees(trees);
-        let inst = spar_hir_def::instance::SystemInstance::instantiate(
+        let inst = instantiate_or_exit(
             &scope,
             &spar_hir_def::Name::new(&pkg_name),
             &spar_hir_def::Name::new(&type_name),
@@ -2075,7 +2122,7 @@ fn cmd_emit(args: &[String]) {
     }
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -2193,7 +2240,7 @@ fn cmd_render(args: &[String]) {
     }
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -2327,7 +2374,7 @@ fn cmd_verify(args: &[String]) {
     }
 
     // Instantiate root system
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -2705,7 +2752,7 @@ fn cmd_codegen(args: &[String]) {
         );
     }
 
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = instantiate_or_exit(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),

@@ -8,10 +8,12 @@
 //! The declarative model (types + implementations) is a template;
 //! the instance model is the concrete system being analyzed.
 
+use std::cell::Cell;
+
 use la_arena::{Arena, Idx};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::feature_group::{ExpandedFeature, expand_feature_group};
+use crate::feature_group::{ExpandedFeature, expand_feature_group, expansion_size};
 use crate::item_tree::{
     AccessKind, ArrayDimension, ArraySize, ComponentCategory, ConnectionKind, Direction,
     FeatureKind, FlowKind,
@@ -241,14 +243,71 @@ pub struct InstanceDiagnostic {
     pub path: Vec<Name>,
 }
 
+/// The model expands to more instances than the caller allows.
+///
+/// An error and not a diagnostic: what had been built by then is part of a
+/// model, and an analysis of it could report that everything is fine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooManyInstances {
+    pub limit: usize,
+}
+
+impl std::fmt::Display for TooManyInstances {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the model expands to more than {} instances (components, features, connections, \
+             flows and modes); check its array sizes and nested subcomponents",
+            self.limit
+        )
+    }
+}
+
+impl std::error::Error for TooManyInstances {}
+
+/// The limit when the caller gives none. A component takes about 0.6 kB, so
+/// this is a few hundred megabytes.
+pub const DEFAULT_MAX_INSTANCES: usize = 500_000;
+
 impl SystemInstance {
-    /// Compute an instance model by recursively expanding a root implementation.
+    /// [`Self::try_instantiate`] with [`DEFAULT_MAX_INSTANCES`].
+    ///
+    /// # Panics
+    ///
+    /// If the model is larger than that. Callers that load a model someone
+    /// else wrote use `try_instantiate`.
     pub fn instantiate(
         scope: &GlobalScope,
         root_package: &Name,
         root_type: &Name,
         root_impl: &Name,
     ) -> Self {
+        Self::try_instantiate(
+            scope,
+            root_package,
+            root_type,
+            root_impl,
+            DEFAULT_MAX_INSTANCES,
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Compute an instance model by recursively expanding a root implementation.
+    ///
+    /// Array sizes, nested subcomponents, nested feature groups and connections
+    /// between arrays each multiply, so a short model can expand without
+    /// practical bound. `max_instances` bounds everything that is expanded
+    /// from declarations, and separately the end-to-end connections.
+    pub fn try_instantiate(
+        scope: &GlobalScope,
+        root_package: &Name,
+        root_type: &Name,
+        root_impl: &Name,
+        max_instances: usize,
+    ) -> Result<Self, TooManyInstances> {
+        let too_many = TooManyInstances {
+            limit: max_instances,
+        };
         let mut builder = Builder {
             scope,
             components: Arena::default(),
@@ -270,6 +329,8 @@ impl SystemInstance {
             feature_chain_incomplete: false,
             depth: 0,
             max_depth: 100,
+            max_instances,
+            group_members: 0,
         };
 
         // STPA-REQ-012: Detect circular containment before instantiation.
@@ -292,6 +353,9 @@ impl SystemInstance {
             None,
             None,
         );
+        if builder.is_over_limit() {
+            return Err(too_many);
+        }
 
         // Resolve properties declared with `applies to <path>` onto their
         // target component instances (AS5506B §8.3/§10.6; fixes #128, #129).
@@ -319,10 +383,10 @@ impl SystemInstance {
             semantic_connections: Vec::new(),
             system_operation_modes: Vec::new(),
         };
-        instance.compute_semantic_connections();
-        instance.expand_feature_group_connections(scope);
+        instance.trace_connections(max_instances)?;
+        instance.expand_group_connections(scope, max_instances)?;
         instance.compute_soms();
-        instance
+        Ok(instance)
     }
 
     /// Resolve the `Connection_Pattern` property for a given owner component.
@@ -743,6 +807,13 @@ impl SystemInstance {
     /// - `One_To_One` — element i connects to element i (same-size arrays)
     /// - `All_To_All` — every source element connects to every destination (default)
     pub fn compute_semantic_connections(&mut self) {
+        // `usize::MAX` connections do not fit in memory, so this cannot fail.
+        let _ = self.trace_connections(usize::MAX);
+    }
+
+    /// [`Self::compute_semantic_connections`] with a limit on their number.
+    fn trace_connections(&mut self, limit: usize) -> Result<(), TooManyInstances> {
+        let too_many = || TooManyInstances { limit };
         /// Maximum recursion depth to prevent infinite loops.
         const MAX_TRACE_DEPTH: usize = 20;
 
@@ -827,6 +898,10 @@ impl SystemInstance {
                                 .collect()
                         }
                         ConnectionPattern::AllToAll => {
+                            let count = src_matches.len().saturating_mul(dst_matches.len());
+                            if count > limit - semantic.len() {
+                                return Err(too_many());
+                            }
                             // Cartesian product: every source to every destination.
                             let mut p = Vec::with_capacity(src_matches.len() * dst_matches.len());
                             for &s in &src_matches {
@@ -840,6 +915,7 @@ impl SystemInstance {
 
                     for (src_component, dst_component) in pairs {
                         let base_path = vec![*conn_idx];
+                        let left = limit - semantic.len();
 
                         // Trace ALL sources (fan-in) and ALL destinations (fan-out).
                         let all_sources = self.trace_sources(
@@ -847,6 +923,7 @@ impl SystemInstance {
                             &src.feature,
                             &base_path,
                             MAX_TRACE_DEPTH,
+                            &Cell::new(left.saturating_add(1)),
                         );
 
                         let all_destinations = self.trace_destinations(
@@ -854,7 +931,11 @@ impl SystemInstance {
                             &dst.feature,
                             &base_path,
                             MAX_TRACE_DEPTH,
+                            &Cell::new(left.saturating_add(1)),
                         );
+                        if all_sources.len().saturating_mul(all_destinations.len()) > left {
+                            return Err(too_many());
+                        }
 
                         // Each source × destination pair produces a semantic connection.
                         for (src_comp, src_feat, src_path) in &all_sources {
@@ -902,12 +983,17 @@ impl SystemInstance {
 
                         for &src_component in &src_matches {
                             let base_path = vec![*conn_idx];
+                            let left = limit - semantic.len();
                             let all_sources = self.trace_sources(
                                 src_component,
                                 &src.feature,
                                 &base_path,
                                 MAX_TRACE_DEPTH,
+                                &Cell::new(left.saturating_add(1)),
                             );
+                            if all_sources.len() > left {
+                                return Err(too_many());
+                            }
 
                             for (src_comp, src_feat, path) in all_sources {
                                 semantic.push(SemanticConnection {
@@ -943,12 +1029,17 @@ impl SystemInstance {
 
                         for &dst_component in &dst_matches {
                             let base_path = vec![*conn_idx];
+                            let left = limit - semantic.len();
                             let all_destinations = self.trace_destinations(
                                 dst_component,
                                 &dst.feature,
                                 &base_path,
                                 MAX_TRACE_DEPTH,
+                                &Cell::new(left.saturating_add(1)),
                             );
+                            if all_destinations.len() > left {
+                                return Err(too_many());
+                            }
 
                             for (dst_comp, dst_feat, path) in all_destinations {
                                 semantic.push(SemanticConnection {
@@ -970,6 +1061,7 @@ impl SystemInstance {
 
         self.semantic_connections = semantic;
         self.diagnostics.extend(endpoint_diagnostics);
+        Ok(())
     }
 
     /// Expand feature group connections into individual port-level semantic connections.
@@ -982,6 +1074,17 @@ impl SystemInstance {
     ///
     /// This is called as a post-processing step after `compute_semantic_connections()`.
     pub fn expand_feature_group_connections(&mut self, scope: &GlobalScope) {
+        // `usize::MAX` connections do not fit in memory, so this cannot fail.
+        let _ = self.expand_group_connections(scope, usize::MAX);
+    }
+
+    /// [`Self::expand_feature_group_connections`] with a limit on the number of
+    /// end-to-end connections, those traced before included.
+    fn expand_group_connections(
+        &mut self,
+        scope: &GlobalScope,
+        limit: usize,
+    ) -> Result<(), TooManyInstances> {
         let mut expanded = Vec::new();
         let mut fg_unmatched_diags = Vec::new();
 
@@ -1063,10 +1166,14 @@ impl SystemInstance {
                     });
                 }
             }
+            if self.semantic_connections.len() + expanded.len() > limit {
+                return Err(TooManyInstances { limit });
+            }
         }
 
         self.semantic_connections.extend(expanded);
         self.diagnostics.extend(fg_unmatched_diags);
+        Ok(())
     }
 
     /// Resolve the component index for a connection endpoint.
@@ -1200,8 +1307,10 @@ impl SystemInstance {
         feature: &Name,
         base_path: &[ConnectionInstanceIdx],
         depth_remaining: usize,
+        left: &Cell<usize>,
     ) -> Vec<(ComponentInstanceIdx, Name, Vec<ConnectionInstanceIdx>)> {
         if depth_remaining == 0 {
+            left.set(left.get().saturating_sub(1));
             return vec![(component, feature.clone(), base_path.to_vec())];
         }
 
@@ -1225,6 +1334,11 @@ impl SystemInstance {
                 let inner_matches = self.find_children_by_name(component, src_sub_name);
 
                 for &inner_component in &inner_matches {
+                    // The caller allows one more than fits, and sees by it
+                    // that this is not the whole list.
+                    if left.get() == 0 && !results.is_empty() {
+                        return results;
+                    }
                     let mut path = base_path.to_vec();
                     path.push(*conn_idx);
                     let deeper = self.trace_sources(
@@ -1232,6 +1346,7 @@ impl SystemInstance {
                         &src.feature,
                         &path,
                         depth_remaining - 1,
+                        left,
                     );
                     results.extend(deeper);
                 }
@@ -1240,6 +1355,7 @@ impl SystemInstance {
 
         if results.is_empty() {
             // No further up connection found — this is the ultimate source.
+            left.set(left.get().saturating_sub(1));
             vec![(component, feature.clone(), base_path.to_vec())]
         } else {
             results
@@ -1262,8 +1378,10 @@ impl SystemInstance {
         feature: &Name,
         base_path: &[ConnectionInstanceIdx],
         depth_remaining: usize,
+        left: &Cell<usize>,
     ) -> Vec<(ComponentInstanceIdx, Name, Vec<ConnectionInstanceIdx>)> {
         if depth_remaining == 0 {
+            left.set(left.get().saturating_sub(1));
             return vec![(component, feature.clone(), base_path.to_vec())];
         }
 
@@ -1287,6 +1405,11 @@ impl SystemInstance {
                 let inner_matches = self.find_children_by_name(component, dst_sub_name);
 
                 for &inner_component in &inner_matches {
+                    // The caller allows one more than fits, and sees by it
+                    // that this is not the whole list.
+                    if left.get() == 0 && !results.is_empty() {
+                        return results;
+                    }
                     let mut path = base_path.to_vec();
                     path.push(*conn_idx);
                     let deeper = self.trace_destinations(
@@ -1294,6 +1417,7 @@ impl SystemInstance {
                         &dst.feature,
                         &path,
                         depth_remaining - 1,
+                        left,
                     );
                     results.extend(deeper);
                 }
@@ -1302,6 +1426,7 @@ impl SystemInstance {
 
         if results.is_empty() {
             // No further down connection found — this is the ultimate destination.
+            left.set(left.get().saturating_sub(1));
             vec![(component, feature.clone(), base_path.to_vec())]
         } else {
             results
@@ -1702,6 +1827,10 @@ struct Builder<'a> {
     feature_chain_incomplete: bool,
     depth: u32,
     max_depth: u32,
+    max_instances: usize,
+    /// Members of every instantiated feature group. They are expanded later,
+    /// per connection, but have to be bounded with the rest.
+    group_members: usize,
 }
 
 /// A property association queued for its `applies to` target: the declaring
@@ -1718,6 +1847,20 @@ type PendingAppliesTo = (
 );
 
 impl<'a> Builder<'a> {
+    /// Checked before each component and each feature, so the model is at most
+    /// one component's declarations over the limit when the expansion stops.
+    fn is_over_limit(&self) -> bool {
+        let instances = self.components.len()
+            + self.features.len()
+            + self.connections.len()
+            + self.flow_instances.len()
+            + self.end_to_end_flows.len()
+            + self.mode_instances.len()
+            + self.mode_transition_instances.len()
+            + self.group_members;
+        instances > self.max_instances
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn instantiate_component(
         &mut self,
@@ -1840,6 +1983,9 @@ impl<'a> Builder<'a> {
                     let is_array = !array_dims.is_empty();
 
                     for array_i in 0..count {
+                        if self.is_over_limit() {
+                            break;
+                        }
                         let array_index = if is_array { Some(array_i + 1) } else { None };
                         let instance_name = if let Some(i) = array_index {
                             Name::new(&format!("{}[{}]", sub_name, i))
@@ -1947,6 +2093,11 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.components[idx].children = child_indices;
+                // What follows expands feature groups, so it must not run.
+                if self.is_over_limit() {
+                    self.depth -= 1;
+                    return idx;
+                }
 
                 // Instantiate connections with endpoint fixups:
                 //
@@ -2827,7 +2978,21 @@ impl<'a> Builder<'a> {
                 .as_ref()
                 .and_then(|c| self.resolve_data_size_bytes(type_package, c));
 
+            let group_size = match &classifier {
+                Some(c) if kind == FeatureKind::FeatureGroup => expansion_size(
+                    self.scope,
+                    c.package.as_ref().unwrap_or(type_package),
+                    &c.type_name,
+                    self.max_instances.saturating_add(1),
+                ),
+                _ => 0,
+            };
+
             for fi_i in 0..feat_count {
+                if self.is_over_limit() {
+                    break;
+                }
+                self.group_members += group_size;
                 let feat_array_index = if feat_is_array { Some(fi_i + 1) } else { None };
                 let feat_instance_name = if let Some(i) = feat_array_index {
                     Name::new(&format!("{}[{}]", name, i))

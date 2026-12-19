@@ -42,6 +42,7 @@
 //! ```
 
 // Re-export clean enums from hir-def that are already public-API quality.
+pub use spar_hir_def::instance::{DEFAULT_MAX_INSTANCES, TooManyInstances};
 pub use spar_hir_def::item_tree::PropertyExpr;
 pub use spar_hir_def::item_tree::{
     AccessKind, ComponentCategory, ConnectionKind, Direction, FeatureKind, FlowKind,
@@ -147,9 +148,25 @@ impl Database {
     /// Instantiate a system implementation by qualified name (`Package::Type.Impl`).
     ///
     /// Returns `None` if the name cannot be parsed or the implementation is not found.
+    ///
+    /// Also `None` for a model with more than [`DEFAULT_MAX_INSTANCES`]
+    /// instances; [`Self::try_instantiate`] tells the two apart.
     pub fn instantiate(&self, qualified_name: &str) -> Option<Instance> {
-        let (pkg_str, type_str, impl_str) = parse_qualified_name(qualified_name)?;
-        let impl_name = impl_str?;
+        self.try_instantiate(qualified_name, DEFAULT_MAX_INSTANCES)
+            .ok()
+            .flatten()
+    }
+
+    /// [`Self::instantiate`] with a limit on the number of instances.
+    pub fn try_instantiate(
+        &self,
+        qualified_name: &str,
+        max_instances: usize,
+    ) -> Result<Option<Instance>, TooManyInstances> {
+        let Some((pkg_str, type_str, Some(impl_name))) = parse_qualified_name(qualified_name)
+        else {
+            return Ok(None);
+        };
         let package = Name::new(&pkg_str);
         let type_name = Name::new(&type_str);
         let impl_ = Name::new(&impl_name);
@@ -175,16 +192,17 @@ impl Database {
             self.scope.resolve_classifier(&package, &root_ref),
             spar_hir_def::resolver::ResolvedClassifier::ComponentImpl { .. }
         ) {
-            return None;
+            return Ok(None);
         }
 
-        let inst = spar_hir_def::instance::SystemInstance::instantiate(
+        let inst = spar_hir_def::instance::SystemInstance::try_instantiate(
             &self.scope,
             &package,
             &type_name,
             &impl_,
-        );
-        Some(Instance { inner: inst })
+            max_instances,
+        )?;
+        Ok(Some(Instance { inner: inst }))
     }
 
     /// Access the raw item trees for analysis passes that need them.

@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use spar_hir::Database;
+use spar_hir::{DEFAULT_MAX_INSTANCES, Database};
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -67,7 +67,8 @@ pub fn render_aadl_from_fs(root: &str, highlight: &[String]) -> Result<String, R
     );
 
     let instance = db
-        .instantiate(root)
+        .try_instantiate(root, DEFAULT_MAX_INSTANCES)
+        .map_err(|e| RenderError::NoRoot(format!("cannot instantiate {root}: {e}")))?
         .ok_or_else(|| RenderError::NoRoot(format!("cannot instantiate {}", root)))?;
 
     if instance
@@ -127,7 +128,8 @@ pub fn analyze_aadl_from_fs(
     );
 
     let instance = db
-        .instantiate(root)
+        .try_instantiate(root, DEFAULT_MAX_INSTANCES)
+        .map_err(|e| RenderError::NoRoot(format!("cannot instantiate {root}: {e}")))?
         .ok_or_else(|| RenderError::NoRoot(format!("cannot instantiate {}", root)))?;
 
     if instance
@@ -195,7 +197,8 @@ pub fn render_aadl(source: &str, root: &str, highlight: &[String]) -> Result<Str
     let db = Database::from_aadl(&[("input.aadl".into(), source.into())]);
 
     let instance = db
-        .instantiate(root)
+        .try_instantiate(root, DEFAULT_MAX_INSTANCES)
+        .map_err(|e| RenderError::NoRoot(format!("cannot instantiate {root}: {e}")))?
         .ok_or_else(|| RenderError::NoRoot(format!("cannot instantiate '{root}'")))?;
 
     // If the root could not be resolved, the instance will contain diagnostics

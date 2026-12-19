@@ -64,7 +64,7 @@ use serde_json::Value;
 use spar_analysis::flow_check::FlowCheckAnalysis;
 use spar_analysis::latency::{LatencyAnalysis, flow_components};
 use spar_analysis::{Analysis, AnalysisDiagnostic, Severity};
-use spar_hir_def::instance::{ComponentInstanceIdx, SystemInstance};
+use spar_hir_def::instance::{ComponentInstanceIdx, DEFAULT_MAX_INSTANCES, SystemInstance};
 use spar_hir_def::item_tree::ItemTree;
 
 use super::{ToolResult, optional_string, required_string};
@@ -289,12 +289,17 @@ fn parse_and_instantiate(model: &str, root: &str) -> Result<SystemInstance, Tool
 
     let (pkg_name, type_name, impl_name) = parse_root_ref(root)?;
     let scope = spar_hir_def::GlobalScope::from_trees(vec![tree]);
-    let instance = SystemInstance::instantiate(
+    let instance = SystemInstance::try_instantiate(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
-    );
+        DEFAULT_MAX_INSTANCES,
+    )
+    .map_err(|e| ToolResult::Error {
+        code: "MODEL_TOO_LARGE",
+        message: e.to_string(),
+    })?;
     if instance.component_count() == 0 {
         return Err(ToolResult::Error {
             code: "MODEL_NOT_FOUND",
