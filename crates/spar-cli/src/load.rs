@@ -21,6 +21,17 @@
 //! exit, because `moves` lives in the library and `spar-mcp` calls it
 //! in-process. The binary's `load_sources_or_exit` wraps it.
 
+use std::sync::OnceLock;
+
+/// Set once by `--max-instances`, before any command runs.
+pub static MAX_INSTANCES: OnceLock<usize> = OnceLock::new();
+
+/// How many instances a model may expand to.
+pub fn max_instances() -> usize {
+    let default = spar_hir_def::instance::DEFAULT_MAX_INSTANCES;
+    MAX_INSTANCES.get().copied().unwrap_or(default)
+}
+
 /// The parse errors in `source`, rendered exactly as `spar parse` prints them:
 /// one `path:line:col: message` line per error, each ending in `\n`.
 ///

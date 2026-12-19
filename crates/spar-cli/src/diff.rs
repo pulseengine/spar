@@ -189,7 +189,7 @@ pub fn build_model(sources: &AadlSources, root: &str) -> (SystemInstance, Vec<An
         ));
     }
 
-    let inst = spar_hir_def::instance::SystemInstance::instantiate(
+    let inst = crate::instantiate_or_exit(
         &scope,
         &Name::new(&pkg_name),
         &Name::new(&type_name),
