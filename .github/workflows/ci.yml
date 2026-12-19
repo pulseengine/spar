@@ -374,8 +374,8 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
-      WASMTIME_VERSION: 41.0.0
-      WASMTIME_LINUX_X64_SHA256: 07b82a195dc3bda0be010f73d48778b43a209829e9912a4bcd46a8e3760d74e9
+      WASMTIME_VERSION: 51.0.2
+      WASMTIME_LINUX_X64_SHA256: e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
@@ -405,7 +405,7 @@ jobs:
   # The same spar-wasm component the oracle above runs under wasmtime, taken
   # through our own chain: `meld fuse --reproducible` to a core module, then
   # the kiln interpreter. Tools come from the varve pin in ci/kiln-advisory/
-  # (covalent 2026.11.33: meld 0.73.0, kiln 0.9.1, wasm-tools 1.263.0).
+  # (covalent 2026.12.5: meld 0.73.0, kiln 0.9.1, wasm-tools 1.264.0).
   # What it checks: two fusions are byte-identical, the fused module
   # validates, and kiln runs four exports to completion without a trap.
   # What it cannot check yet: kiln 0.9.1 takes only scalar --arg values and
