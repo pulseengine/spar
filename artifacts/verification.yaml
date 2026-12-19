@@ -5545,3 +5545,25 @@ artifacts:
         target: REQ-AADL-PROPERTY-DUPLICATE-001
       - type: verifies
         target: REQ-AADL-PROPERTY-DUPLICATE-001
+
+  - id: TEST-CI-MUTANTS-SKIP-UNAFFECTED-001
+    type: feature
+    title: mutants-scope repeats a result only when every fact it needs is present and nothing relevant changed
+    description: |-
+      Unit tests cover each relevant path, each kind of dependency, 13 failed lookups, runs that do not count (broken off, skipped, still running, from a fork, another branch or a pull request), the report rules, and that ci.yml carries the step names the tool looks for. The end-to-end tests run the whole command in a depth-1 clone with a stand-in for curl. They include a file moved out of the crate, which git's default diff lists under its new path only, and a red result that stays red. The answers of GitHub's API are fixtures, so the first real decision is seen only on main.
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar-mutants-scope
+    status: implemented
+    tags: [ci, mutation, tooling]
+    links:
+      - type: satisfies
+        target: REQ-CI-MUTANTS-SKIP-UNAFFECTED-001
+      - type: verifies
+        target: REQ-CI-MUTANTS-SKIP-UNAFFECTED-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-19T03:30:00Z
+    release: v0.51.0

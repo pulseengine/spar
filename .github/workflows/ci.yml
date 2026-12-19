@@ -4,7 +4,9 @@ name: CI
 # events. See docs/ci-concurrency.md (or the org-wide CI concurrency brief)
 # for rationale.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # The weekly run has a group of its own: only one run per group can wait, so
+  # in main's group it would push out the waiting run of a merge.
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
@@ -21,6 +23,11 @@ on:
   # the CI hosts' downtime dispatcher (a GitHub App) runs the
   # full-crate mutation ratchet off-peak via workflow_dispatch (#400).
   workflow_dispatch:
+  # Wednesday: the full mutation check, whatever changed. It is the safety net
+  # for `mutants-scope`, which skips that check when nothing relevant changed.
+  # The other heavy jobs do not run (see `changes`).
+  schedule:
+    - cron: '0 5 * * 3'
 
 env:
   CARGO_TERM_COLOR: always
@@ -49,7 +56,8 @@ jobs:
     # default. Enforced by tools/check_job_timeouts.py (#398).
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      # The weekly run is for the mutation check only, which does not read this.
+      code: ${{ github.event_name == 'schedule' && 'false' || steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -757,7 +765,10 @@ jobs:
     # rust-cpu-capacity (owner, 2026-12-10): runs in the merge queue, not on
     # pull requests. It stays required: the PR run reports "skipped", which
     # satisfies the context, and the merge_group run must pass to merge.
-    if: github.event_name != 'pull_request' && needs.changes.outputs.code == 'true'
+    # The weekly run skips `test`, so it needs a condition without success().
+    if: >-
+      ${{ (github.event_name == 'schedule' && !cancelled())
+      || (success() && github.event_name != 'pull_request' && needs.changes.outputs.code == 'true') }}
     # ONE job, two modes by event (#400, REQ-CI-MUTANTS-IN-DIFF-001,
     # DEC-MUTANTS-IN-DIFF-001). Never two same-named jobs: a SKIPPED job named
     # `Mutation Testing` satisfies the required context.
@@ -775,6 +786,9 @@ jobs:
     #   that sees a change which WEAKENS a test without touching source: that
     #   diff selects nothing, so in-diff cannot see it. Its cost moves from
     #   once per PR rebase to once per merge, plus the off-peak dispatches.
+    #   After a push it runs only if something it depends on changed since the
+    #   last full run that finished. Otherwise the job repeats that result, red
+    #   or green, and names its commit and run (DEC-MUTANTS-SKIP-UNAFFECTED-001).
     #   The exhaustive full-workspace run stays in mutants-weekly.yml.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('["self-hosted","linux","x64","rust-cpu"]') || fromJSON('["self-hosted","linux","x64","lean-mem"]')) || 'ubuntu-24.04' }}
     # Full crate: the only finished run took 182.3 min, and 2026-10-22 saw one
@@ -799,6 +813,10 @@ jobs:
       # thread took 35 s against 31 s (arm64 Linux VM, 4 cores).
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --data=2147483648
       RUST_TEST_THREADS: 1
+    permissions:
+      contents: read
+      # mutants-scope reads the results of earlier runs.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -850,8 +868,35 @@ jobs:
         # Deliberately NOT on the full-crate run below: its 292 ratchet was
         # measured under -D warnings, and capping would change what compiles.
         run: cargo mutants --in-diff pr.diff --test-workspace=true --cap-lints=true --timeout 300 --jobs 4 --output mutants-out || true
-      - name: Run cargo-mutants on spar-analysis
+      # The command of the full run below, on the changed lines only. The run
+      # above accepts a kill by a test in any crate; main counts this crate's
+      # own unit tests only. #753 passed the queue and turned main red that way.
+      - name: Run spar-analysis' unit tests on its mutants in the diff
+        if: github.event_name == 'merge_group'
+        run: |
+          rc=0
+          cargo mutants -p spar-analysis --in-diff pr.diff --timeout 120 --jobs 4 --output mutants-out-lib -- --lib || rc=$?
+          cargo run -q --locked -p spar-mutants-scope -- lib mutants-out-lib "$rc"
+      - name: Is the last full result still valid?
+        id: scope
         if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+        # If this step fails it sets no mode, and the full check runs.
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo run -q --locked -p spar-mutants-scope -- decide
+      - name: Repeat the last full result
+        if: steps.scope.outputs.mode == 'repeat'
+        env:
+          PASSED: ${{ steps.scope.outputs.passed }}
+          MEASURED_SHA: ${{ steps.scope.outputs.sha }}
+          MEASURED_RUN: ${{ steps.scope.outputs.run }}
+        run: |
+          echo "Nothing the full check depends on changed since $MEASURED_SHA." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Its result, passed=$PASSED, is from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$MEASURED_RUN" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$PASSED" = true ]
+      - name: Run cargo-mutants on spar-analysis
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.scope.outputs.mode != 'repeat'
         # `|| true` because cargo-mutants exits non-zero whenever ANY mutant
         # survives and the ratchet below tolerates a bounded number. That makes
         # this step incapable of reporting failure — so the next step has to
@@ -871,7 +916,7 @@ jobs:
         # changed source FAILS; an empty diff FAILS (DEC-MUTANTS-IN-DIFF-001).
         run: tools/check_mutants_report.py --output-dir mutants-out --in-diff pr.diff
       - name: Check surviving mutants
-        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.scope.outputs.mode != 'repeat'
         # The logic lives in tools/check_mutants_report.py rather than inline
         # here because inline shell in a workflow is only testable by pushing —
         # which is precisely how the original misread survived from 563eb8c
@@ -915,12 +960,19 @@ jobs:
         # holds only while this job's timeout-minutes stays under ~7h.
         # Walking the number back down is #382.
         run: tools/check_mutants_report.py --output-dir mutants-out --max-missed 292
+      # `mutants-scope decide` looks for this step and the one above by name. A
+      # result counts as measured only if this one succeeded.
+      - name: The full run finished
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.scope.outputs.mode != 'repeat' }}
+        run: cargo run -q --locked -p spar-mutants-scope -- finished mutants-out
       - name: Upload mutants report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-report
-          path: mutants-out/
+          path: |
+            mutants-out/
+            mutants-out-lib/
 
   # ── Fuzz smoke (60s per target on PRs) ──────────────────────────────
   fuzz-smoke:

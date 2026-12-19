@@ -1553,6 +1553,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spar-mutants-scope"
+version = "0.50.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "spar-network"
 version = "0.50.0"
 dependencies = [

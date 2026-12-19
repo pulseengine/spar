@@ -26,6 +26,7 @@ members = [
     "crates/spar-mermaid",
     "tools/check-runner-guard",
     "tools/check-kani-ledger",
+    "tools/mutants-scope",
 ]
 
 [workspace.package]
