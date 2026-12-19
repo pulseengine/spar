@@ -181,6 +181,12 @@ def emit(is_code: bool, github_output: str) -> None:
         fh.write(f"code={'true' if is_code else 'false'}\n")
 
 
+def _shown(path: str) -> str:
+    """The name as it may appear in a CI log: one line of ASCII that holds no
+    command marker (`::` at the start of a line, `##[` anywhere)."""
+    return ascii(path).replace("#", "\\x23")
+
+
 def run(
     event_name: str,
     base_sha: str,
@@ -214,7 +220,7 @@ def run(
 
     is_code, rows = classify(paths)
     for path, label in rows:
-        print(f"  {'CODE' if label is None else 'skip'}  {path!r}"
+        print(f"  {'CODE' if label is None else 'skip'}  {_shown(path)}"
               + (f"   [{label}]" if label else ""), file=out)
 
     n_code = sum(1 for _, label in rows if label is None)
@@ -245,7 +251,7 @@ def run_probe(files_path: str, github_output: str, out=sys.stdout) -> int:
         return 0
     is_code, rows = classify(paths)
     for path, label in rows:
-        print(f"  {'CODE' if label is None else 'skip'}  {path!r}", file=out)
+        print(f"  {'CODE' if label is None else 'skip'}  {_shown(path)}", file=out)
     print(f"-> code={'true' if is_code else 'false'}", file=out)
     emit(is_code, github_output)
     return 0
@@ -450,9 +456,10 @@ def self_test() -> int:
             log = io.StringIO()
             rc = run(event, base, "HEAD", str(gh), cwd=td, out=log)
             written = gh.read_text().strip()
-        # A runner obeys a log line that starts with `::`.
+        # A runner obeys a log line that starts with `::`, and one that has
+        # `##[` anywhere in it.
         commands = [l for l in log.getvalue().splitlines()
-                    if l.lstrip().startswith("::")]
+                    if l.lstrip().startswith("::") or "##[" in l]
         if rc == 0 and written == want and not commands:
             passed += 1
             print(f"  ok   {desc}")
@@ -483,6 +490,8 @@ def self_test() -> int:
     for what, brk in (("newline", "\n"), ("carriage return", "\r")):
         e2e(f"E2E: a name with a {what} puts no workflow command in the log",
             [f"docs/x{brk}::add-mask::true"], "code=true")
+    e2e("E2E: a name with ##[ puts no workflow command in the log",
+        ["docs/##[add-mask]true.rs"], "code=true")
     # Merge queue: the same diff, the same verdicts. The pair matters — a
     # merge_group branch that emitted a constant would satisfy either alone.
     e2e("E2E merge_group: a docs-only queue entry emits code=false",
