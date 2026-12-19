@@ -68,7 +68,9 @@ fn expand_from_ref(
     if depth > MAX_DEPTH || *left == 0 {
         return Vec::new();
     }
-    *left -= 1;
+    // A step, and one more for each KiB of the prefix made for it.
+    let prefix_length = prefix.map_or(0, |p| p.as_str().len());
+    *left = left.saturating_sub(1 + prefix_length / 1024);
 
     // Resolve the classifier to find the feature group type.
     let resolved = scope.resolve_classifier(package, class_ref);
@@ -259,6 +261,33 @@ mod tests {
     }
 
     // ── Basic expansion ────────────────────────────────────────────
+
+    // rivet: verifies REQ-INSTANCE-LIMIT-001
+    #[test]
+    fn a_long_prefix_takes_more_steps() {
+        let steps = |length: usize| {
+            let name = "g".repeat(length);
+            let inner = ClassifierRef::type_only(Name::new("Inner"));
+            let group = (name.as_str(), FeatureKind::FeatureGroup, None, Some(inner));
+            let mut tree = build_fg_tree("P", "Outer", vec![group], None);
+            let idx = tree.feature_group_types.alloc(FeatureGroupTypeItem {
+                name: Name::new("Inner"),
+                is_public: true,
+                extends: None,
+                inverse_of: None,
+                features: Vec::new(),
+                prototypes: Vec::new(),
+            });
+            let package = tree.packages.iter().next().unwrap().0;
+            tree.packages[package]
+                .public_items
+                .push(ItemRef::FeatureGroupType(idx));
+            let scope = GlobalScope::from_trees(vec![Arc::new(tree)]);
+            expansion_size(&scope, &Name::new("P"), &Name::new("Outer"), 1000)
+        };
+        assert_eq!(steps(1023), 2, "one for each group");
+        assert_eq!(steps(2048), 4, "and two for the prefix");
+    }
 
     #[test]
     fn expand_basic_feature_group() {

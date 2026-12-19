@@ -5551,9 +5551,13 @@ artifacts:
     title: Every way a short model multiplies is stopped by the instance limit, and no command prints a part of a model
     status: implemented
     description: |-
-      crates/spar-hir-def/tests/instance_limit.rs, 7 cases on SystemInstance::try_instantiate:
+      crates/spar-hir-def/tests/instance_limit.rs, 11 cases on SystemInstance::try_instantiate:
       - a model exactly at the limit is built and one instance over it is refused, for components, for All_To_All connections (20 by 20) and for connection paths (2 to the power of 7);
-      - refused at a limit of 1000: a component array and a feature array of 4000000000, two subcomponents on each of 60 levels, ten feature groups on each of ten levels with and without members, and ten connections on each of 18 levels. None of these could finish without the limit.
+      - refused at a limit of 1000: a component array and a feature array of 4000000000, two subcomponents on each of 60 levels, ten feature groups on each of ten levels with and without members, and ten connections on each of 18 levels. None of these could finish without the limit;
+      - refused for the data they copy, with 600 components under the same limit: a long property of the type or of the declaration, one that is inherited, one that applies to a list, a message for each path that names nothing, an error model, a list of modes and a long name. The same models with short texts are built;
+      - 2 to the power of 13 mode combinations over 213 components are refused, and what is built lists every component;
+      - members of connected feature groups count whether they match or not, exactly.
+      Unit tests in instance.rs and feature_group.rs check the byte counts exactly.
       crates/spar-cli/tests/instance_limit.rs, 3 cases: instance, analyze (text and JSON) and modes exit 1 over the limit with the error on stderr and nothing on stdout; --max-instances raises the limit; 0, -1 and a word are usage errors (exit 2).
     release: v0.51.0
     tags: [instance, cli]
