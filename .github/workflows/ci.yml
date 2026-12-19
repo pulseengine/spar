@@ -706,8 +706,8 @@ jobs:
     name: Miri
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
-    # lean-mem class — Miri allocates aggressively and benefits from the 24G
-    # MemoryHigh ceiling on the lean-mem runners over the 12G rust-cpu cap.
+    # lean-mem class: Miri allocates aggressively and benefits from the higher
+    # memory limit there (48 G per runner, against 20 or 24 G on rust-cpu).
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","lean-mem"]') || 'ubuntu-24.04' }}
     # Miri instance-model tests (observed ~2m; lean-mem contention can stretch it).
     timeout-minutes: 30
@@ -783,6 +783,22 @@ jobs:
     # #646's diff selects 191 mutants, which passed in 52 min once and was
     # then cancelled at 60 three times, the last on a runner at 84% disk.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 90 || 240 }}
+    env:
+      # A mutant can turn a loop that pushes into one that never ends: on
+      # 2026-12-18 `i += 1` -> `i *= 1` in an argument parser took more than
+      # 60 GB on a developer machine. --jobs, nice and --timeout do not stop
+      # that; a limit per process does. cargo runs every test binary through
+      # this runner, the processes a test starts inherit the limit, and rustc
+      # and the linker are not affected. Over the limit an allocation fails,
+      # the process aborts, and the mutant counts as caught.
+      # --data, not --as: it counts writable private memory, not address space
+      # that is only reserved, as glibc does for each thread's heap.
+      # One test at a time, so a job has one runaway at most:
+      # 4 jobs x 1 test x 2 GiB = 8 GiB, under the 20 G of the smallest runner.
+      # The unmutated suite (3902 tests) also passes at 512 MiB, and one test
+      # thread took 35 s against 31 s (arm64 Linux VM, 4 cores).
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --data=2147483648
+      RUST_TEST_THREADS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -799,6 +815,16 @@ jobs:
           # Pinned: the gate reads cargo-mutants' report layout and its
           # --in-diff selection; both were measured against 27.1.0.
           tool: cargo-mutants@27.1.0
+      - name: The per-process memory limit holds (negative control)
+        # tail buffers a line with no newline, so 1 GiB of zeros needs 1 GiB.
+        # Under 256 MiB it must fail; the same command at 64 MiB must pass.
+        run: |
+          set -euo pipefail
+          head -c 64M /dev/zero | prlimit --data=268435456 tail > /dev/null
+          if head -c 1G /dev/zero | prlimit --data=268435456 tail > /dev/null 2>&1; then
+            echo "::error::prlimit --data did not stop a process above its limit"; exit 1
+          fi
+          $CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER sh -c 'ulimit -d' | tee /dev/stderr | grep -qx 2097152
       - name: Diff of this change against main
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         # HEAD is the merge commit; HEAD^1 is main. In a merge_group run HEAD is
