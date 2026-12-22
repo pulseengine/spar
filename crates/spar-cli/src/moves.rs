@@ -82,7 +82,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use spar_analysis::{AnalysisDiagnostic, Severity};
-use spar_hir_def::instance::{ComponentInstanceIdx, SystemInstance};
+use spar_hir_def::instance::{ComponentInstanceIdx, SystemInstance, TooManyInstances};
 use spar_hir_def::item_tree::{ComponentCategory, ItemTree};
 use spar_hir_def::{AllowedTargetsViolation, BindingOverlay, FrozenViolation, OverlayDiagnostic};
 use spar_solver::enumerate::rank_candidate;
@@ -133,6 +133,8 @@ pub enum MovesError {
     Parse(String, String),
     /// `--root Pkg::Type.Impl` is not present in the parsed package set.
     UnknownRoot(String),
+    /// The model expands to more instances than `--max-instances` allows.
+    TooManyInstances(TooManyInstances),
     /// `--component` does not match any component in the instance.
     UnknownComponent(String),
     /// `--to` does not match any component in the instance.
@@ -180,6 +182,7 @@ impl std::fmt::Display for MovesError {
         match self {
             MovesError::Io(path, err) => write!(f, "Cannot read {path}: {err}"),
             MovesError::Parse(path, msg) => write!(f, "Parse error in {path}: {msg}"),
+            MovesError::TooManyInstances(e) => write!(f, "{e}"),
             MovesError::UnknownRoot(r) => {
                 write!(f, "Root {r} did not instantiate (0 components)")
             }
@@ -679,12 +682,14 @@ fn parse_and_instantiate(
 
     let (pkg_name, type_name, impl_name) = parse_root_ref(root)?;
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
-    let inst = SystemInstance::instantiate(
+    let inst = SystemInstance::try_instantiate(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
-    );
+        crate::load::max_instances(),
+    )
+    .map_err(MovesError::TooManyInstances)?;
     if inst.component_count() == 0 {
         return Err(MovesError::UnknownRoot(root.to_string()));
     }

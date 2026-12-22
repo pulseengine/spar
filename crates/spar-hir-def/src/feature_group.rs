@@ -33,13 +33,29 @@ pub fn expand_feature_group(
     // Build a ClassifierRef for the feature group type name (unqualified,
     // within the given package).
     let class_ref = ClassifierRef::type_only(fg_name.clone());
-    expand_from_ref(scope, package, &class_ref, is_inverse, None, 0)
+    expand_from_ref(scope, package, &class_ref, is_inverse, None, 0, &mut {
+        usize::MAX
+    })
+}
+
+/// How many steps the expansion takes, at most `limit`. Counts the groups as
+/// well as their members, since nested groups multiply even when empty.
+pub(crate) fn expansion_size(
+    scope: &GlobalScope,
+    package: &Name,
+    fg_name: &Name,
+    limit: usize,
+) -> usize {
+    let class_ref = ClassifierRef::type_only(fg_name.clone());
+    let mut left = limit;
+    expand_from_ref(scope, package, &class_ref, false, None, 0, &mut left);
+    limit - left
 }
 
 /// Maximum recursion depth for nested feature groups.
 const MAX_DEPTH: usize = 10;
 
-/// Core recursive expansion.
+/// Core recursive expansion. Stops when `left` reaches 0.
 fn expand_from_ref(
     scope: &GlobalScope,
     package: &Name,
@@ -47,10 +63,14 @@ fn expand_from_ref(
     is_inverse: bool,
     prefix: Option<&Name>,
     depth: usize,
+    left: &mut usize,
 ) -> Vec<ExpandedFeature> {
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH || *left == 0 {
         return Vec::new();
     }
+    // A step, and one more for each KiB of the prefix made for it.
+    let prefix_length = prefix.map_or(0, |p| p.as_str().len());
+    *left = left.saturating_sub(1 + prefix_length / 1024);
 
     // Resolve the classifier to find the feature group type.
     let resolved = scope.resolve_classifier(package, class_ref);
@@ -67,14 +87,29 @@ fn expand_from_ref(
     // If this feature group type is defined as `inverse of AnotherFGT`,
     // delegate to the referenced type with the inverse flag toggled.
     if let Some(inv_ref) = &fgt.inverse_of {
-        return expand_from_ref(scope, &pkg_name, inv_ref, !is_inverse, prefix, depth + 1);
+        return expand_from_ref(
+            scope,
+            &pkg_name,
+            inv_ref,
+            !is_inverse,
+            prefix,
+            depth + 1,
+            left,
+        );
     }
 
     // Handle extends: collect parent features first (grandparent → parent → self).
     let mut result = Vec::new();
     if let Some(ext_ref) = &fgt.extends {
-        let parent_features =
-            expand_from_ref(scope, &pkg_name, ext_ref, is_inverse, prefix, depth + 1);
+        let parent_features = expand_from_ref(
+            scope,
+            &pkg_name,
+            ext_ref,
+            is_inverse,
+            prefix,
+            depth + 1,
+            left,
+        );
         result.extend(parent_features);
     }
 
@@ -82,6 +117,9 @@ fn expand_from_ref(
     // since we need the tree for feature lookup.
     let feat_indices: Vec<_> = fgt.features.clone();
     for &feat_idx in &feat_indices {
+        if *left == 0 {
+            break;
+        }
         let feat = match scope.get_feature(loc.tree, feat_idx) {
             Some(f) => f,
             None => continue,
@@ -98,10 +136,12 @@ fn expand_from_ref(
                     is_inverse,
                     Some(&nested_prefix),
                     depth + 1,
+                    left,
                 );
                 result.extend(nested);
             } else {
                 // Feature group without a classifier — emit it as-is.
+                *left -= 1;
                 result.push(ExpandedFeature {
                     name: feat.name.clone(),
                     kind: feat.kind,
@@ -110,6 +150,7 @@ fn expand_from_ref(
                 });
             }
         } else {
+            *left -= 1;
             result.push(ExpandedFeature {
                 name: feat.name.clone(),
                 kind: feat.kind,
@@ -220,6 +261,33 @@ mod tests {
     }
 
     // ── Basic expansion ────────────────────────────────────────────
+
+    // rivet: verifies REQ-INSTANCE-LIMIT-001
+    #[test]
+    fn a_long_prefix_takes_more_steps() {
+        let steps = |length: usize| {
+            let name = "g".repeat(length);
+            let inner = ClassifierRef::type_only(Name::new("Inner"));
+            let group = (name.as_str(), FeatureKind::FeatureGroup, None, Some(inner));
+            let mut tree = build_fg_tree("P", "Outer", vec![group], None);
+            let idx = tree.feature_group_types.alloc(FeatureGroupTypeItem {
+                name: Name::new("Inner"),
+                is_public: true,
+                extends: None,
+                inverse_of: None,
+                features: Vec::new(),
+                prototypes: Vec::new(),
+            });
+            let package = tree.packages.iter().next().unwrap().0;
+            tree.packages[package]
+                .public_items
+                .push(ItemRef::FeatureGroupType(idx));
+            let scope = GlobalScope::from_trees(vec![Arc::new(tree)]);
+            expansion_size(&scope, &Name::new("P"), &Name::new("Outer"), 1000)
+        };
+        assert_eq!(steps(1023), 2, "one for each group");
+        assert_eq!(steps(2048), 4, "and two for the prefix");
+    }
 
     #[test]
     fn expand_basic_feature_group() {
@@ -572,7 +640,15 @@ mod tests {
 
         // Expand Types::SensorData from the User package context
         let class_ref = ClassifierRef::qualified(Name::new("Types"), Name::new("SensorData"));
-        let expanded = expand_from_ref(&scope, &Name::new("User"), &class_ref, false, None, 0);
+        let expanded = expand_from_ref(
+            &scope,
+            &Name::new("User"),
+            &class_ref,
+            false,
+            None,
+            0,
+            &mut { usize::MAX },
+        );
 
         assert_eq!(expanded.len(), 1);
         assert_eq!(expanded[0].name.as_str(), "reading");
