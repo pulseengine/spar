@@ -1019,7 +1019,7 @@ impl SystemInstance {
                         }
                         ConnectionPattern::AllToAll => {
                             let count = src_matches.len().saturating_mul(dst_matches.len());
-                            if count > limit - semantic.len() {
+                            if semantic.len().saturating_add(count) > limit {
                                 return Err(too_many());
                             }
                             // Cartesian product: every source to every destination.
@@ -1461,9 +1461,9 @@ impl SystemInstance {
                 let inner_matches = self.find_children_by_name(component, src_sub_name);
 
                 for &inner_component in &inner_matches {
-                    // The caller allows one more than fits, and sees by it
-                    // that this is not the whole list.
-                    if left.get() == 0 && !results.is_empty() {
+                    // The caller allows one more than fits. When that one is
+                    // used too, the list is over the limit however it ends.
+                    if left.get() == 0 {
                         return results;
                     }
                     let mut path = base_path.to_vec();
@@ -1532,9 +1532,9 @@ impl SystemInstance {
                 let inner_matches = self.find_children_by_name(component, dst_sub_name);
 
                 for &inner_component in &inner_matches {
-                    // The caller allows one more than fits, and sees by it
-                    // that this is not the whole list.
-                    if left.get() == 0 && !results.is_empty() {
+                    // The caller allows one more than fits. When that one is
+                    // used too, the list is over the limit however it ends.
+                    if left.get() == 0 {
                         return results;
                     }
                     let mut path = base_path.to_vec();
@@ -2232,9 +2232,9 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.components[idx].children = child_indices;
-                // What follows expands feature groups, so it must not run.
+                // What follows expands feature groups, so it must not run. The
+                // result is discarded, so `depth` need not be restored.
                 if self.is_over_limit() {
-                    self.depth -= 1;
                     return idx;
                 }
 

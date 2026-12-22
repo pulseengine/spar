@@ -44,8 +44,20 @@ fn analyze_from_fs_runs_the_component_runner_on_the_current_directory() {
     std::fs::write(dir.join("planted.aadl"), PLANTED).unwrap();
     std::env::set_current_dir(&dir).unwrap();
     let diags = spar_wasm::analyze_aadl_from_fs("Planted::Top.impl").unwrap();
+    let page = spar_wasm::render_aadl_from_fs("Planted::Top.impl", &[]).unwrap();
+    // A model over the limit is refused with the limit in the message, and not
+    // rendered in part (REQ-INSTANCE-LIMIT-001).
+    let large = PLANTED.replace(
+        "a : process Node.impl;",
+        "a : process Node.impl [4000000000];",
+    );
+    std::fs::write(dir.join("planted.aadl"), large).unwrap();
+    let refused = spar_wasm::render_aadl_from_fs("Planted::Top.impl", &[]).unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
 
+    assert!(page.contains("<svg"), "no picture: {page}");
+    let limit = format!("more than {} instances", spar_hir::DEFAULT_MAX_INSTANCES);
+    assert!(refused.to_string().contains(&limit), "{refused}");
     assert!(
         diags.iter().any(|d| d.analysis == "direction_rules"
             && d.severity == spar_analysis::Severity::Error

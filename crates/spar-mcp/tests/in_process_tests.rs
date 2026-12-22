@@ -788,3 +788,53 @@ fn check_chain_prefers_a_valid_flow_over_a_rejected_one() {
         cleanup(&path);
     }
 }
+
+// ── a model or a name that cannot be used has its own error code ─────
+
+// rivet: verifies REQ-INSTANCE-LIMIT-001
+#[test]
+fn enumerate_tool_says_what_is_wrong_with_the_model() {
+    let large = MOBILE_MODEL.replace("cpu2: processor CPU;", "cpu2: processor CPU [4000000000];");
+    let limit = spar_hir_def::instance::DEFAULT_MAX_INSTANCES;
+    let limit = format!("more than {limit} instances");
+    let good = "Migrate::Sys.Impl";
+    for (tag, model, root, component, code, text) in [
+        (
+            "large",
+            large.as_str(),
+            good,
+            "t1",
+            "MODEL_TOO_LARGE",
+            limit.as_str(),
+        ),
+        (
+            "root",
+            MOBILE_MODEL,
+            "Sys.Impl",
+            "t1",
+            "MODEL_NOT_FOUND",
+            "Root Sys.Impl",
+        ),
+        (
+            "component",
+            MOBILE_MODEL,
+            good,
+            "t9",
+            "COMPONENT_NOT_FOUND",
+            "t9",
+        ),
+    ] {
+        let path = write_model(&format!("enum_error_{tag}"), model);
+        let result = enumerate::call(&json!({
+            "model": path.to_string_lossy(), "root": root, "component": component,
+        }));
+        cleanup(&path);
+        match result {
+            ToolResult::Error { code: c, message } => {
+                assert_eq!(c, code, "{tag}: {message}");
+                assert!(message.contains(text), "{tag}: {message}");
+            }
+            ToolResult::Ok(v) => panic!("{tag}: expected {code}, got {v}"),
+        }
+    }
+}
