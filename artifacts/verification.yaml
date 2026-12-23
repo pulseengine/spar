@@ -5688,7 +5688,7 @@ artifacts:
   - id: TEST-VERIFY-UNKNOWN-NAMES-001
     type: feature
     title: spar verify refuses unknown analysis names and roots in text and JSON, and accepts every name that exists
-    status: proposed
+    status: implemented
     description: |-
       crates/spar-cli/tests/verify_unknown_names.rs, 9 cases through the spar binary:
       - a misspelled analysis in a requirement, in an assertion, and several in one file: exit 1, empty stdout, the entry's id and the wrong name on stderr, no verdict;

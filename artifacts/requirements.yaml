@@ -8665,6 +8665,15 @@ artifacts:
       The order of the two ends of an access connection carries no meaning. The rule starts at the ends of the declared connection and follows the inner connections in either order, to any depth the instance model has and without regard to case (declared_ends, innermost_ends in crates/spar-analysis/src/arinc653.rs). The accessed component is the side that is the data itself or provides it. Each end is followed once, so connections doubled on every level cannot multiply the work.
       An access feature that nothing outside is connected to is in no semantic connection of the instance model. The rule follows it on its own: if it leads to a data component, that is the shared data, otherwise the component with the feature stands for it.
       SCOPE: data access features and the connections between them. The semantic connections are unchanged, so no other analysis changes.
+    tags: [arinc653, analysis, safety, bug]
+    links:
+      - type: traces-to
+        target: REQ-ARINC-ISOLATION-FP-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T21:35:37Z
+    release: v0.51.0
 
   - id: REQ-ARINC-WINDOW-PERIOD-001
     type: requirement
@@ -8674,6 +8683,15 @@ artifacts:
       Each partition counts with its execution time divided by its own Period: two partitions of 4 ms every 5 ms need 160 % of a processor. One without a Period, or with a Period of zero, counts once per major frame.
       The verdict compares integers in picoseconds over a common denominator. If that does not fit 128 bits, every term is rounded up, so an overload is never reported as fitting; a set within 1/2^64 per partition of full load can then be reported as too much. The percentage of an overload is rounded up, so the text cannot say 100.0 %.
       SCOPE: the virtual processors declared in a processor that has a Period, each with an execution time of its own. A sum of at most 100 % does not show that the windows can be placed in the frame.
+    tags: [arinc653, analysis, timing, safety, bug]
+    links:
+      - type: traces-to
+        target: REQ-ARINC-005
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T21:35:37Z
+    release: v0.51.0
 
   - id: REQ-MODES-SMV-TRIGGERS-001
     type: requirement
@@ -8685,12 +8703,32 @@ artifacts:
       Names are NuSMV identifiers. Mode, input, instance and module names are all different from each other and from the reserved words, and a mode spelled in another case in a transition is the declared mode.
       The header of the export lists what is not translated: connections between triggers, containment and activation, modes taken over from the parent, time and queues.
       SCOPE: the syntax follows the NuSMV manual. NuSMV itself is not run.
+    tags: [modes, analysis, export, as5506-ch12, bug]
+    links:
+      - type: traces-to
+        target: REQ-ANALYSIS-009
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T21:35:37Z
+    release: v0.51.0
 
   - id: REQ-VERIFY-UNKNOWN-NAMES-001
     type: requirement
     title: spar verify shall refuse an analysis name or a root that does not exist
-    status: proposed
+    status: implemented
     description: |-
       THE REQUIREMENT. (1) Before a model is read, every analysis name in a requirement or an assertion is compared, exactly, with the names a diagnostic of `spar verify` can carry; each unknown one is reported with the id of its entry and the list of valid names. (2) A root that names no component implementation is reported, with the implementations that exist, before any analysis runs. Both exit 1 with an empty stdout in text and JSON; 2 stays reserved for a usage error (REQ-CLI-UNKNOWN-OPTION-001).
       VALID NAMES are those of AnalysisRunner::register_all plus category_check, extends_rules, naming and property_sets, which come from ItemTree checks that are not registered passes.
       SCOPE: analysis names and the root of `spar verify`.
+    tags: [cli, verify, assertions, soundness, defect]
+    links:
+      - type: traces-to
+        target: REQ-VERIFY-001
+      - type: traces-to
+        target: REQ-CLI-UNKNOWN-OPTION-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T22:00:00Z
+    release: v0.51.0
