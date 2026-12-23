@@ -7,9 +7,9 @@
 use std::{fmt, fs, process};
 
 use serde::{Deserialize, Serialize};
-use spar_analysis::{AnalysisDiagnostic, Severity};
+use spar_analysis::{AnalysisDiagnostic, AnalysisRunner, Severity};
 
-use crate::assertion::{Assertion, AssertionResult};
+use crate::assertion::{self, Assertion, AssertionResult};
 
 // ── TOML schema ─────────────────────────────────────────────────────
 
@@ -137,6 +137,53 @@ pub(crate) fn parse_requirements(path: &str) -> RequirementsFile {
         eprintln!("Cannot parse {path}: {e}");
         process::exit(1);
     })
+}
+
+/// The `analysis` names of the ItemTree checks `cmd_verify` calls directly,
+/// which are not registered passes. `property_rules::check_duplicate_associations`
+/// is one of those checks too, but shares its name with a registered pass.
+const ITEM_TREE_ANALYSES: [&str; 4] =
+    ["category_check", "extends_rules", "naming", "property_sets"];
+
+/// Every name a diagnostic of `spar verify` can carry in `analysis`, sorted.
+fn known_analyses() -> Vec<String> {
+    let mut runner = AnalysisRunner::new();
+    runner.register_all();
+    let mut names: Vec<String> = runner.names().into_iter().map(String::from).collect();
+    names.extend(ITEM_TREE_ANALYSES.map(String::from));
+    names.sort();
+    names
+}
+
+/// Exit 1 if a requirement or an assertion names an analysis spar does not
+/// have. Such a name matches no diagnostic, so "none found" would be a PASS.
+pub(crate) fn refuse_unknown_analyses(file: &RequirementsFile) {
+    let known = known_analyses();
+    let requirements = file
+        .requirement
+        .iter()
+        .map(|r| ("requirement", &r.id, r.analysis.clone()));
+    let assertions = file.assertion.iter().flat_map(|a| {
+        assertion::analysis_names(&a.check)
+            .into_iter()
+            .map(move |name| ("assertion", &a.id, name))
+    });
+    let unknown: Vec<_> = requirements
+        .chain(assertions)
+        .filter(|(_, _, name)| !known.contains(name))
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+
+    for (kind, id, name) in &unknown {
+        eprintln!("error: {kind} '{id}' names an unknown analysis '{name}'");
+    }
+    eprintln!("       known analyses ({}):", known.len());
+    for name in &known {
+        eprintln!("         {name}");
+    }
+    process::exit(1);
 }
 
 /// Evaluate requirements against a set of diagnostics.

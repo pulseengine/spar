@@ -15,11 +15,16 @@
 //!   Error; a pure event port across partitions, which has no ARINC 653
 //!   inter-partition service, is a Warning (#504,
 //!   REQ-ARINC-ISOLATION-FP-001, DEC-ARINC-ANNEX-VS-OSATE-001).
-//! - **ARINC-WINDOW-UTILIZATION**: The sum of virtual processor execution times
-//!   on a processor must not exceed the processor's major frame period.
+//! - **ARINC-WINDOW-UTILIZATION**: The virtual processors of a processor must
+//!   not need more than all of its time. Each needs its execution time once per
+//!   `Period` of its own, or once per major frame when it has none.
 
-use spar_hir_def::instance::{ComponentInstanceIdx, SystemInstance, SystemOperationMode};
-use spar_hir_def::item_tree::{ComponentCategory, ConnectionKind, FeatureKind};
+use std::collections::HashSet;
+
+use spar_hir_def::instance::{
+    ComponentInstanceIdx, ConnectionEnd, SemanticConnection, SystemInstance, SystemOperationMode,
+};
+use spar_hir_def::item_tree::{AccessKind, ComponentCategory, ConnectionKind, FeatureKind};
 use spar_hir_def::name::Name;
 
 use crate::modal::is_component_active_in_som;
@@ -259,6 +264,150 @@ fn is_access(kind: Option<FeatureKind>) -> bool {
     )
 }
 
+/// The end of an access connection: a component and its access feature, or the
+/// accessed component itself and an empty name.
+type End = (ComponentInstanceIdx, Name);
+
+/// `comp` and everything it is in, from the inside out.
+fn enclosing(
+    instance: &SystemInstance,
+    comp: ComponentInstanceIdx,
+) -> impl Iterator<Item = ComponentInstanceIdx> + '_ {
+    std::iter::successors(Some(comp), |&c| instance.component(c).parent)
+}
+
+/// The two ends to start from to find what an access connection reaches.
+///
+/// The order of the two ends of an access connection carries no meaning, but a
+/// semantic connection only follows inner connections written in the same order
+/// as the outer one and stops, or misses a branch, at any other. It also stops
+/// after 20 levels. So these are the ends of the declaration that `conn` comes
+/// from, each with whether to follow it inside. A feature of the connection's
+/// own component is not followed: inside is the other end.
+fn declared_ends(instance: &SystemInstance, conn: &SemanticConnection) -> [(End, bool); 2] {
+    let declared = conn
+        .connection_path
+        .first()
+        .map(|&c| &instance.connections[c])
+        // The members of a feature group connection are not in its declaration.
+        .filter(|c| c.kind != ConnectionKind::FeatureGroup);
+    let start = |ultimate: &End, end: Option<&ConnectionEnd>| {
+        let end = end?;
+        end.subcomponent.as_ref()?;
+        let owner = declared?.owner;
+        let comp = enclosing(instance, ultimate.0)
+            .find(|&c| instance.component(c).parent == Some(owner))?;
+        Some((comp, end.feature.clone()))
+    };
+    let side = |ultimate: &End, end: Option<&ConnectionEnd>| match start(ultimate, end) {
+        Some(start) => (start, true),
+        None => (ultimate.clone(), false),
+    };
+    [
+        side(&conn.ultimate_source, declared.and_then(|c| c.src.as_ref())),
+        side(
+            &conn.ultimate_destination,
+            declared.and_then(|c| c.dst.as_ref()),
+        ),
+    ]
+}
+
+/// The ends that `start` leads to: follows the connections inside each
+/// component that lead on from its feature, written in either order.
+fn innermost_ends(instance: &SystemInstance, start: End) -> Vec<End> {
+    let mut found = Vec::new();
+    // Each end once: two connections on every level give 2^levels paths.
+    let mut seen = HashSet::from([start.clone()]);
+    let mut open = vec![start];
+    while let Some((comp, feature)) = open.pop() {
+        let mut inside = Vec::new();
+        for &c in &instance.component(comp).connections {
+            let c = &instance.connections[c];
+            let (Some(src), Some(dst)) = (&c.src, &c.dst) else {
+                continue;
+            };
+            for (outer, inner) in [(src, dst), (dst, src)] {
+                let (None, Some(sub)) = (&outer.subcomponent, &inner.subcomponent) else {
+                    continue;
+                };
+                if !outer.feature.eq_ci(&feature) {
+                    continue;
+                }
+                for &child in &instance.component(comp).children {
+                    // An element of an array `sub` is named `sub[1]`.
+                    let name = &instance.component(child).name;
+                    let base = name.as_str().split('[').next().unwrap_or_default();
+                    if name.eq_ci(sub) || base.eq_ignore_ascii_case(sub.as_str()) {
+                        inside.push((child, inner.feature.clone()));
+                    }
+                }
+            }
+        }
+        if inside.is_empty() {
+            found.push((comp, feature));
+        }
+        // Last in, first out: this keeps the order of the declarations.
+        for end in inside.into_iter().rev() {
+            if seen.insert(end.clone()) {
+                open.push(end);
+            }
+        }
+    }
+    found
+}
+
+/// Whether a connection outside `comp` ends on its feature `name`. Always true
+/// for the root, whose features have semantic connections of their own.
+fn connected_outside(instance: &SystemInstance, comp: ComponentInstanceIdx, name: &Name) -> bool {
+    let Some(parent) = instance.component(comp).parent else {
+        return true;
+    };
+    let own = instance.component(comp).name.as_str();
+    let base = own.split('[').next().unwrap_or_default();
+    instance.component(parent).connections.iter().any(|&c| {
+        let c = &instance.connections[c];
+        [&c.src, &c.dst].into_iter().flatten().any(|end| {
+            end.feature.eq_ci(name)
+                && end.subcomponent.as_ref().is_some_and(|sub| {
+                    let sub = sub.as_str();
+                    own.eq_ignore_ascii_case(sub) || base.eq_ignore_ascii_case(sub)
+                })
+        })
+    })
+}
+
+/// The (process, partition) pairs that reach one accessed component.
+type Users = Vec<(ComponentInstanceIdx, ComponentInstanceIdx)>;
+
+fn add_partition(instance: &SystemInstance, user: ComponentInstanceIdx, users: &mut Users) {
+    if let Some(part) = endpoint_partition(instance, user)
+        && !users.contains(&part)
+    {
+        users.push(part);
+    }
+}
+
+/// Which of the two `sides` holds the accessed component: the one that ends on
+/// it or provides it. When neither does, both require it from further out: it
+/// is the side that encloses the other, else the source.
+fn holding_side(instance: &SystemInstance, sides: &[Vec<End>; 2]) -> usize {
+    let holds = |side: &[End]| {
+        side.iter().any(|(comp, name)| {
+            let mut features = instance.component(*comp).features.iter();
+            features
+                .find(|&&f| instance.features[f].name.eq_ci(name))
+                .is_none_or(|&f| instance.features[f].access_kind == Some(AccessKind::Provides))
+        })
+    };
+    let [src, dst] = sides;
+    let dst_encloses_src = src.iter().any(|(s, _)| {
+        enclosing(instance, *s)
+            .skip(1)
+            .any(|c| dst.iter().any(|(d, _)| *d == c))
+    });
+    usize::from(!holds(src) && (holds(dst) || dst_encloses_src))
+}
+
 /// **ARINC-PARTITION-ISOLATION** (#504, REQ-ARINC-ISOLATION-FP-001).
 ///
 /// In the ARINC 653 annex mapping, a partition is a process (its address
@@ -283,14 +432,16 @@ fn is_access(kind: Option<FeatureKind>) -> bool {
 /// 653 has no inter-partition event service (only sampling and queueing
 /// ports), so it is a Warning.
 ///
-/// Endpoints are the ultimate (semantic) ones, and partitions are resolved
-/// by identity through [`owning_partition`], so two processes that merely
-/// share a name are never confused.
+/// Endpoints are the ultimate (semantic) ones, for access connections those of
+/// [`innermost_ends`], and partitions are resolved by identity through
+/// [`owning_partition`], so two processes that merely share a name are never
+/// confused.
 fn check_partition_isolation(instance: &SystemInstance, diags: &mut Vec<AnalysisDiagnostic>) {
     // Accessed component -> the (process, partition) pairs that reach it, in
     // first-seen order so diagnostics are deterministic.
-    type Users = Vec<(ComponentInstanceIdx, ComponentInstanceIdx)>;
     let mut shared: Vec<(ComponentInstanceIdx, Users)> = Vec::new();
+    // Many semantic connections can come from one declaration.
+    let mut walked: HashSet<(bool, [(End, bool); 2])> = HashSet::new();
 
     for sem_conn in &instance.semantic_connections {
         let (src_comp, src_feat) = &sem_conn.ultimate_source;
@@ -303,31 +454,39 @@ fn check_partition_isolation(instance: &SystemInstance, diags: &mut Vec<Analysis
         let access =
             sem_conn.kind == ConnectionKind::Access || is_access(src_kind) || is_access(dst_kind);
         if access {
-            // The accessed component is the end that names no feature of its
-            // own (`data access blackboard -> t.req`); else the source.
-            let resource = if dst_kind.is_none() && src_kind.is_some() {
-                *dst_comp
-            } else {
-                *src_comp
-            };
-            // Only shared DATA is an annex violation; bus and subprogram
-            // access is not reported (and is no port channel either).
-            let data = src_kind == Some(FeatureKind::DataAccess)
-                || dst_kind == Some(FeatureKind::DataAccess)
-                || instance.component(resource).category == ComponentCategory::Data;
-            if !data {
+            let data_feature = src_kind == Some(FeatureKind::DataAccess)
+                || dst_kind == Some(FeatureKind::DataAccess);
+            let starts = declared_ends(instance, sem_conn);
+            if !walked.insert((data_feature, starts.clone())) {
                 continue;
             }
-            let i = match shared.iter().position(|(r, _)| *r == resource) {
-                Some(i) => i,
-                None => {
-                    shared.push((resource, Vec::new()));
-                    shared.len() - 1
+            let sides = starts.map(|(start, follow)| match follow {
+                true => innermost_ends(instance, start),
+                false => vec![start],
+            });
+            let holder = holding_side(instance, &sides);
+            for (resource, _) in &sides[holder] {
+                // Only shared DATA is an annex violation; bus and subprogram
+                // access is not reported (and is no port channel either).
+                let data = data_feature
+                    || instance.component(*resource).category == ComponentCategory::Data;
+                if !data {
+                    continue;
                 }
-            };
-            for part in [src_part, dst_part].into_iter().flatten() {
-                if !shared[i].1.contains(&part) {
-                    shared[i].1.push(part);
+                let i = match shared.iter().position(|(r, _)| r == resource) {
+                    Some(i) => i,
+                    None => {
+                        shared.push((*resource, Vec::new()));
+                        shared.len() - 1
+                    }
+                };
+                let mut users: Vec<ComponentInstanceIdx> =
+                    sides[1 - holder].iter().map(|(user, _)| *user).collect();
+                // Source before destination, as the connection is written.
+                let at = if holder == 0 { 0 } else { users.len() };
+                users.insert(at, *resource);
+                for user in users {
+                    add_partition(instance, user, &mut shared[i].1);
                 }
             }
             continue;
@@ -359,6 +518,34 @@ fn check_partition_isolation(instance: &SystemInstance, diags: &mut Vec<Analysis
                 analysis: "arinc653".to_string(),
                 data: None,
             });
+        }
+    }
+
+    // An access feature that nothing outside is connected to is in no semantic
+    // connection. Everything it leads to inside still uses the same data.
+    for (comp, owner) in instance.all_components() {
+        for &f in &owner.features {
+            let feature = &instance.features[f];
+            if feature.kind != FeatureKind::DataAccess
+                || connected_outside(instance, comp, &feature.name)
+            {
+                continue;
+            }
+            let ends = innermost_ends(instance, (comp, feature.name.clone()));
+            let data = ends
+                .iter()
+                .map(|(end, _)| *end)
+                .find(|&end| instance.component(end).category == ComponentCategory::Data);
+            // Without the data, two features of `comp` can stand for two data.
+            let i = data
+                .and_then(|data| shared.iter().position(|(r, _)| *r == data))
+                .unwrap_or_else(|| {
+                    shared.push((data.unwrap_or(comp), Vec::new()));
+                    shared.len() - 1
+                });
+            for (user, _) in ends {
+                add_partition(instance, user, &mut shared[i].1);
+            }
         }
     }
 
@@ -404,9 +591,46 @@ fn check_partition_isolation(instance: &SystemInstance, diags: &mut Vec<Analysis
     }
 }
 
-/// **ARINC-WINDOW-UTILIZATION**: The sum of virtual processor execution
-/// times on a single processor must not exceed the processor's major
-/// frame period.
+/// The sum of `needed / period` over `needs`, as numerator and denominator.
+///
+/// Exact, unless the numbers do not fit `u128`. Then every term is rounded up,
+/// so that too much is never reported as fitting.
+fn utilization(needs: &[(u64, u64)]) -> (u128, u128) {
+    exact_utilization(needs).unwrap_or_else(|| {
+        let den = 1u128 << 64;
+        let sum = needs.iter().fold(0u128, |sum, &(needed, period)| {
+            sum.saturating_add((u128::from(needed) * den).div_ceil(u128::from(period)))
+        });
+        (sum, den)
+    })
+}
+
+fn gcd(a: u128, b: u128) -> u128 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// `None` when the common denominator, or the numerator in tenths of a
+/// percent, does not fit `u128`.
+fn exact_utilization(needs: &[(u64, u64)]) -> Option<(u128, u128)> {
+    let (mut num, mut den) = (0u128, 1u128);
+    for &(needed, period) in needs {
+        let (needed, period) = (u128::from(needed), u128::from(period));
+        let common = gcd(needed, period);
+        let (needed, period) = (needed / common, period / common);
+        let wider = (den / gcd(den, period)).checked_mul(period)?;
+        num = num
+            .checked_mul(wider / den)?
+            .checked_add(needed.checked_mul(wider / period)?)?;
+        den = wider;
+    }
+    num.checked_mul(1000)?.checked_add(den)?;
+    Some((num, den))
+}
+
+/// **ARINC-WINDOW-UTILIZATION**: The virtual processors of a processor must
+/// not need more than all of its time. A virtual processor needs its execution
+/// time once per `Period` of its own, or once per major frame (the processor's
+/// `Period`) when it has none.
 fn check_window_utilization(
     instance: &SystemInstance,
     som: Option<&SystemOperationMode>,
@@ -441,18 +665,18 @@ fn check_window_utilization(
             continue; // Already flagged by ARINC-PROCESSOR-HAS-PARTITIONS
         }
 
-        let mut total_exec_ps: u64 = 0;
-        let mut vps_with_exec = 0;
+        // Execution time and own period of each virtual processor.
+        let mut needs: Vec<(u64, Option<u64>)> = Vec::new();
 
         for &vp_idx in &vp_children {
             let vp_props = instance.properties_for(vp_idx);
             if let Some(exec_ps) = get_execution_time_or_exec(vp_props) {
-                total_exec_ps += exec_ps;
-                vps_with_exec += 1;
+                let own_period = get_timing_property(vp_props, "Period").filter(|&p| p > 0);
+                needs.push((exec_ps, own_period));
             }
         }
 
-        if vps_with_exec == 0 {
+        if needs.is_empty() {
             continue; // No VP has execution time -- nothing to check
         }
 
@@ -461,32 +685,42 @@ fn check_window_utilization(
                 continue;
             }
 
-            let utilization = total_exec_ps as f64 / period_ps as f64;
+            let needs: Vec<(u64, u64)> = needs
+                .iter()
+                .map(|&(exec_ps, own_period)| (exec_ps, own_period.unwrap_or(period_ps)))
+                .collect();
+            let (num, den) = utilization(&needs);
+            let tenths = num.saturating_mul(1000);
 
-            if utilization > 1.0 {
+            if num > den {
+                // Rounded up, so that the text does not say 100.0%.
+                let tenths = tenths.div_ceil(den);
                 diags.push(AnalysisDiagnostic {
                     severity: Severity::Error,
                     message: format!(
                         "processor '{}' partition window overcommitted: total VP execution \
-                         time {:.1}% of major frame period ({} partitions) \
+                         time {}.{}% of major frame period ({} partitions) \
                          (ARINC-WINDOW-UTILIZATION)",
                         proc.name,
-                        utilization * 100.0,
-                        vps_with_exec,
+                        tenths / 10,
+                        tenths % 10,
+                        needs.len(),
                     ),
                     path: component_path(instance, proc_idx),
                     analysis: "arinc653".to_string(),
                     data: None,
                 });
             } else {
+                let tenths = (tenths + den / 2) / den;
                 diags.push(AnalysisDiagnostic {
                     severity: Severity::Info,
                     message: format!(
-                        "processor '{}' partition window utilization: {:.1}% \
+                        "processor '{}' partition window utilization: {}.{}% \
                          ({} partitions, major frame OK)",
                         proc.name,
-                        utilization * 100.0,
-                        vps_with_exec,
+                        tenths / 10,
+                        tenths % 10,
+                        needs.len(),
                     ),
                     path: component_path(instance, proc_idx),
                     analysis: "arinc653".to_string(),
@@ -498,6 +732,15 @@ fn check_window_utilization(
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod helper_tests;
+#[cfg(test)]
+mod isolation_order_tests;
+#[cfg(test)]
+mod unconnected_access_tests;
+#[cfg(test)]
+mod window_utilization_tests;
 
 #[cfg(test)]
 mod tests {

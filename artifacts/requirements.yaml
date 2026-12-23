@@ -235,7 +235,7 @@ artifacts:
       How many rules are actually enforced against the 50+ target is
       deliberately not asserted here — see REQ-GUARD-STATUS-VOCAB-001.
     status: approved
-    release: v0.51.0
+    release: v0.52.0
     tags: [analysis, legality]
 
   - id: REQ-ANALYSIS-008
@@ -2480,7 +2480,7 @@ artifacts:
       shared interface with aligned types; a type mismatch fails codegen.
       Tracks GitHub #282 (jess DD-009).
     status: proposed
-    release: v0.51.0
+    release: v0.52.0
     tags: [codegen, wit, wrpc, capability]
 
   - id: REQ-RELEASE-PUBLISH-001
@@ -3000,9 +3000,10 @@ artifacts:
   - id: REQ-AADL-BUILTIN-BASE-TYPES-001
     type: requirement
     title: The Data Modeling Annex's standard Base_Types package shall be built in, so a model that uses it needs no copy of it
-    status: implemented
+    status: verified
     description: |-
       Refs #709 (item 1a). Up to v0.50.0 spar had no built-in Base_Types, so a model that said 'with Base_Types' without loading its own copy got no Data_Size for Base_Types::Float_32 and the other sized types, and codegen refused every record field typed by one ("type declares no Data_Size"). relay's falcon-cascade model hit this on all 137 scalar fields. IMPLEMENTED: crates/spar-hir-def/src/base_types.rs holds the standard package's text (identical to test-data/aadl2rust/base_types.aadl, which the first-party OSATE baseline covers) and lowers it once per process. GlobalScope::from_trees appends it as the last tree when no loaded tree declares a package named Base_Types (compared without case), so a model that declares its own replaces it and no duplicate-package diagnostic arises. Under Miri the built-in tree is empty: parsing goes through rowan, which trips Miri (rust-analyzer/rowan#192), and every Miri test that builds a GlobalScope would otherwise parse it (CI Miri, instance:: filter: UB in test_circular_containment_direct_cycle without the guard, 30 passed / 45 ignored with it, reproduced locally). ORACLE: crates/spar-hir-def/tests/builtin_base_types.rs, 7 cases (every sized standard type resolves to its size and kind; a user type extending Float_32 inherits f32; the unsized standard types stay Opaque; a model's own Base_Types replaces the built-in; the name match ignores case; the built-in parses and lowers without diagnostics; its text equals the oracle-covered copy). With the injection disabled 2 fail and the 5 controls pass. Hand mutants: always injecting, a case-sensitive match and never injecting are each caught; appending vs prepending the tree is equivalent (no caller maps an ItemLoc.tree to its own list). CORPUS: spar analyze --format json and spar codegen --format wit on every system implementation in test-data (1402 roots, each directory loaded as one project), without vs with the built-in: 36 roots differ. Analysis diagnostics are unchanged (0 of 69605 differ). Instance JSON gains the Data_Model properties data instances inherit from Base_Types, and their package prints as Base_Types instead of the reference's spelling. Codegen: 7 paparazzi roots that were refused now generate (exit 1 -> 0), and 31 opaque list<u8> aliases become u32, s16, s8 or f32. Base_Types::Integer, Natural, Float, Character and String have no Data_Size in the standard and stay opaque; Boolean -> bool is #709 item 1b.
+      VERIFIED 2026-12-23 on CI: PR #739 (squash 7b5660c): merge_group CI 48536762881, Verification Gate 48536762980, Lean Proofs 48536762894 all success.
     tags: [codegen, wit, data-model, aadl]
     links:
       - type: traces-to
@@ -3018,9 +3019,10 @@ artifacts:
   - id: REQ-CODEGEN-WIT-BOOL-001
     type: requirement
     title: A data type whose Data_Representation is Boolean shall generate WIT bool and Rust bool
-    status: implemented
+    status: verified
     description: |-
       Refs #709 (item 1b). Up to v0.50.0 the resolver read Data_Representation only as Float or not, and a scalar needed a Data_Size. The standard Base_Types::Boolean declares Data_Representation => Boolean and no size, so a port typed by it became an opaque list<u8> alias and a record field typed by it was refused ("type declares no Data_Size and has no fields"). IMPLEMENTED: ScalarKind::Boolean. GlobalScope::scalar_of keeps the first Data_Representation found, child first through extends, and reports the declared size separately; resolve_data_shape makes a Boolean representation a scalar of its declared size, or 1 byte when it declares none. wit_gen::scalar_wit and rust_gen::rust_scalar map it to bool at every size. data_size_bytes still reports only a declared Data_Size. ORACLE: crates/spar-hir-def/tests/data_shape_boolean.rs, 5 cases (Base_Types::Boolean is a 1-byte Boolean; a declared 4-byte size is kept; an extension inherits Boolean; a child's own Integer representation overrides it; data_size_bytes gives 4 and 2 for the declared sizes and None for the standard Boolean); wit_gen boolean_representation_becomes_wit_bool (record fields from Base_Types::Boolean and a sized local Boolean become bool, a Boolean port aliases bool, no list<u8>, wit-parser accepts it); rust_gen boolean_scalar_is_rust_bool. With the Boolean arm disabled, 3 of 4 resolver cases and the WIT case fail; the override case passes. MUTANTS (in-diff, local): 21 selected, 0 missed with the workspace tests, but 8 timed out at 900 s; rerun against the spar-hir-def and spar-codegen tests, data_size_bytes -> Some(0) and -> None survived, and the data_size_bytes case was added for them (each hand-applied mutant now fails it). CORPUS: spar analyze --format json and spar codegen --format wit on the 1402 system roots in test-data, main (7b5660c) vs this change: 54 roots differ, all in codegen output; no analyze output and no exit code changes. 39 list<u8> aliases become bool, and 99 Boolean-field refusals disappear with none added; the roots that held them still refuse on other fields.
+      VERIFIED 2026-12-23 on CI: PR #741 (squash 8a685d8): merge_group CI 48754879715, Verification Gate 48754879728, Lean Proofs 48754879777 all success.
     tags: [codegen, wit, data-model, aadl]
     links:
       - type: traces-to
@@ -3036,9 +3038,10 @@ artifacts:
   - id: REQ-CODEGEN-WIT-RECORD-NAME-001
     type: requirement
     title: A generated WIT record and its Rust struct shall be named by the data type's resolved classifier, with the implementation added only when one interface uses several implementations of that type
-    status: implemented
+    status: verified
     description: |-
       Refs #709 (item 1c). Up to v0.50.0 a record was named by the text of the feature's classifier reference. Two ports typed Nav::Vec3.Impl and Geo::Vec3.Impl both became WIT record vec3-impl, one silently replacing the other, and the Rust side named structs from the same text, so 102 of 730 structs in the changed corpus files had a `::` in the name (PapaTypes::tableauGeneric) and do not compile. IMPLEMENTED: DataShape::Record carries the resolved classifier (package::type.impl) beside the data type name. wit_gen::record_names computes one name per record for each process interface, threads included: a record takes its data type's name; several implementations of one type from one package each take type.impl (Msg.Left_Turn -> msg-left-turn, MsgLeftTurn), the naming the owner chose on 2026-12-16; codegen refuses one type name from two packages, a suffixed name equal to another record's name, and a record and a port alias with one WIT name, naming each classifier. rust_gen takes the same names through named_shape, so the WIT record and the wit-bindgen struct agree. A refused record field names its record by classifier. ORACLE: crates/spar-codegen/tests/record_identity.rs, 11 cases (resolved-classifier naming; a two-package clash refused in every format; two implementations named by implementation, the others keeping the type name; the suffix decided per interface; a suffix colliding with another record refused; a record/alias clash refused; a thread-port clash refused for Rust; refused fields named by classifier; the clash error identical in either port order; a thread takes its process interface's names; an inter-thread buffer takes its source port's type). MUTANTS (in-diff, workspace tests, merge-queue CI): 44 tested, 33 caught, 9 unviable, 2 missed: named_shape stopping at the thread instead of its process, and interthread_buffer_type matching the wrong source feature. The last two cases were added for them, and each fails on its hand-applied mutant. A local run had counted both as caught, one only through an unrelated doctest failure. CORPUS: spar codegen --format both on the 1528 system roots in test-data, main (8a685d8) vs this change: no exit code changes (11 roots that timed out under load exit 0 on both when rerun alone; PerceptionSystem::PerceptionSys.Impl timed out on main's run). 399 .rs and 13 .wit files differ in their record names; all 26 WIT files parse with wasm-tools on both sides. Structs in the changed files go from 730 (102 with `::`) to 723 (none). 228 refusal lines change only in naming the record by classifier, and none are added or removed. The 6 roots with several implementations of one type (Messages::Msg.Left_Turn/Right_Turn, ULB_Device_Types::STANAG_4586_message) no longer clash; they still refuse on unsized fields, as they do on main.
+      VERIFIED 2026-12-23 on CI: PR #746 (squash 299b576): merge_group CI 49973423841, Verification Gate 49973423737, Lean Proofs 49973423716 all success.
     tags: [codegen, wit, data-model, aadl, defect]
     links:
       - type: traces-to
@@ -3052,9 +3055,10 @@ artifacts:
   - id: REQ-HANDSHAKE-TIMING-001
     type: requirement
     title: An obligation's reaction budget, recovery time and named margin shall be checked against its time to irrecoverability
-    status: implemented
+    status: verified
     description: |-
       Refs #749 (part b). After Safety Handshakes (arXiv 2612.27056, Eq. 3), a guardian may hold an obligation only if Check_Period + Monitor_Latency + Decision_Time + Comms_Time + Actuation_Time + Recovery_Time + Margin <= Time_To_Irrecoverable. Up to v0.50.0 the latency analysis checked a flow against its Latency budget only: it had no recovery term, no named margin, and nothing tied a flow to an obligation. IMPLEMENTED: the built-in property set Spar_Handshake carries the eight terms. A holder of Spar_Handshake::Time_To_Irrecoverable is an obligation. On a component, all seven terms must be declared (an absent term is an Error, never zero) and their sum is compared with the bound. On an end-to-end flow, the flow's computed worst-case latency stands for the first five terms (the latency diagnostic now carries it as structured data, DiagnosticData::FlowLatency), and the flow's property block declares Recovery_Time, Margin and Time_To_Irrecoverable; a chain term declared on the flow too is an Error (counted twice). A sum over the bound is an Error, a sum within it is Info with the slack. A flow whose latency was not computed is an Error; a flow with untimed elements is a Warning (its worst case is only a lower bound) unless even that partial sum exceeds the bound. One obligation per holder; a guardian with several obligations models each as a subcomponent or a flow. NOT IN SCOPE: the contract C=(A,G) with refinement and establishment (#749 a, awaiting the owner's syntax decision) and relay's instance (#749 c, awaiting relay#780). A term that is set but does not read as a time is an Error (read as absent, an unreadable Time_To_Irrecoverable would have become a Warning that exits 0). ORACLE: crates/spar-cli/tests/handshake_timing.rs, 9 cases through spar analyze (a component obligation on its bound passes with 0 ms slack; 1 ms over is an Error with exit 1; a missing Recovery_Time is refused although the other six fit; terms without a bound hold no obligation; a flow obligation of worst case 14 ms + 30 + 6 against 50 ms passes and against 49 ms fails; a chain term on the flow is refused; a flow without Margin is refused; a flow with an untimed thread is not passed; Time_To_Irrecoverable => 1 s, not an AADL unit, is an Error), plus test_spar_handshake_property_set_resolved (spar-hir-def) and test_register_all_except_wctt_keeps_every_other_pass (spar-analysis). MUTANTS: cargo mutants --in-diff, 6 jobs without a shared target dir: 45 mutants, 37 caught, 2 missed, 6 unviable. The 2 misses (deleting the spar_handshake arm of lookup_table; emptying register_all_except_wctt, the --pmoo registration) are caught by the two unit tests above, each confirmed by applying the mutant by hand.
+      VERIFIED 2026-12-23 on CI: PR #753 (squash 3bec837): merge_group CI 50219636839, Verification Gate 50219636693, Lean Proofs 50219636789 all success; PR #762 (squash 696ca2d): merge_group CI 50417717799, Verification Gate 50417717724, Lean Proofs 50417717806 all success.
     tags: [analysis, timing, handshake, contracts]
     links:
       - type: traces-to
@@ -3068,9 +3072,10 @@ artifacts:
   - id: REQ-CODEGEN-WIT-ENUM-001
     type: requirement
     title: A data type whose Data_Representation is Enum shall become a WIT enum and a Rust enum named as wit-bindgen names it
-    status: implemented
+    status: verified
     description: |-
       Refs #709 (item 1d). Up to v0.50.0 a data type with Data_Model::Data_Representation => Enum and a Data_Model::Enumerators list had no WIT shape: with no Data_Size it became the opaque list<u8>, and with one it became an unsigned integer, so the enumerators were lost. IMPLEMENTED: DataShape::Enum carries the type name, the resolved classifier and the enumerators, read child first through extends; an Enum representation wins over Data_Size, and no enumerators leaves the type Opaque. wit_gen emits `enum <name> { <case>, ... }` for an enum port or record field, names it in the same per-interface pass as records, and refuses two enumerators that become one WIT case and an enum sharing a WIT name with a record or a port alias, naming both. rust_gen emits a Rust enum (Clone, Copy, Debug, Default on the first enumerator, PartialEq, Eq), From bridges in both directions with one match arm per enumerator, and `.into()` at every marshalled port and record field. Rust names for records and enums now come from bindgen_name, the UpperCamelCase of the WIT ident that wit-bindgen itself uses; to_pascal_case lowercased the rest of each segment, so a CamelCase data type (PilotCommand, FrameData) was named Pilotcommand on the spar side and PilotCommand by wit-bindgen, and the crate did not compile. ORACLE: crates/spar-codegen/tests/wit_enum.rs, 7 cases (an enum port gives a WIT enum and a Rust enum with both bridges; a record field of enum type names the enum; the resolver reads enumerators through extends, ignores Data_Size and leaves an enum without enumerators Opaque; colliding enumerators refused; an enum and a record with one WIT name refused; an enum and a port alias with one WIT name refused; an enum reached through two ports, or through a field of two records, is declared once in Rust and the types module is not marked empty). crates/spar-codegen/tests/lifecycle_bindings.rs emitted_enum_crate_cargo_checks (ignored; CI runs it) cargo-checks the emitted crate for an enum port and a record with an enum field against wit-bindgen's output; with bindgen_name reverted to to_pascal_case it fails with E0425, cannot find type Pilotcommand. MUTANTS: cargo mutants --in-diff on this change, one job at a time (a 4-job run whose jobs shared one CARGO_TARGET_DIR reported 52 caught: the jobs ran one another's test binaries, so it proves nothing; a 4-job run without a shared target dir, as CI runs, gives the same 4 survivors as the serial run): 53 mutants, 42 caught, 3 missed, 2 timeouts, 6 unviable. Every catch names a failing test outside roundtrip.rs. The 3 misses (the two seen.insert guards in rust_gen replaced with true, and && to || in the empty-module check) are caught by the 7th wit_enum case, each confirmed by applying it by hand. The 2 timeouts applied by hand: != to == in enum_of fails all 7 wit_enum cases; deleting the PropertyExpr::Enum arm in enum_of is equivalent, because the fallback arm reads the same literal from the value text (array_of on main has the same two arms); the merge queue's in-diff gate counted it as missed, so enum_of now matches the value text alone and the arm is gone. The queue's run before that change: 53 mutants, 46 caught, 1 missed (that arm), 6 unviable. CORPUS: spar codegen --format both on the 1528 system roots in test-data, #709 1c (a48eae2, the tree merged as 299b576) vs this change: no exit code changes (24 roots that timed out under load on one side or the other exit 0 when rerun alone). 25 .wit files change, all by 53 `type x = list<u8>` declarations becoming `enum x { ... }` and the functions naming those enums; all 25 parse with wasm-tools 1.243.0 on both sides. 201 .rs files change: 75 Rust enums are added and 15 structs are renamed to the wit-bindgen spelling (Tabservos -> TabServos, Pixhawkdata -> PixHawkData, Serveroutputdata -> ServerOutputData, GpsPosition -> GPSPosition, CanFrame -> CANFrame, Uartpacket -> UartPacket, UartPacket -> UARTPacket); the struct count is unchanged. 15 roots no longer refuse on SW::Command.Impl field Pattern, a FlightPattern enum (ZigZag, StraightLine, Perimeter); they still refuse on 3 other fields. cargo check --keep-going of the temperature-control root goes from 3 E0308 errors to 1; the one left is an opaque list<u8> passed by value to an import, #748.
+      VERIFIED 2026-12-23 on CI: PR #750 (squash 5345671): merge_group CI 50188358145, Verification Gate 50188358209, Lean Proofs 50188357899 all success.
     tags: [codegen, wit, data-model, aadl]
     links:
       - type: traces-to
@@ -3086,9 +3091,10 @@ artifacts:
   - id: REQ-CODEGEN-WIT-OPTION-001
     type: requirement
     title: A record field whose data subcomponent sets Wit::Optional => true shall become a WIT option<T> and a Rust Option<T>
-    status: implemented
+    status: verified
     description: |-
       Refs #709 (item 1e). relay's cascade.wit has five option<T> fields, all in sensor-frame (position-ned, mag-body, heading-rad, battery-v, motor-rpm); relay's model (relay#758) marks each with Wit::Optional => true from a relay-local `property set Wit`, which spar did not read, so each became a plain field. IMPLEMENTED: spar ships a built-in `Wit` property set with Optional (aadlboolean); a model's own `Wit` set takes precedence, as for every built-in set, so relay's file keeps working. resolve_data_shape wraps a record field's shape in the new DataShape::Option when Wit::Optional => true is set on the subcomponent, or on the data implementation with `applies to` that subcomponent; the subcomponent's own association wins and `=> false` leaves the field plain. Only the qualified Wit::Optional is read. wit_gen emits option<T> (the inner record or enum is declared first, named by the per-interface pass); rust_gen emits Option<T>, defines the inner struct or enum, and converts an optional record or enum field with `.map(Into::into)` in both From bridges. option<T> of a fixed-size T is fixed-size, so the no-heap rule holds. ORACLE: crates/spar-codegen/tests/wit_option.rs, 3 cases (optional scalar, record and enum fields in WIT, types.rs and both bridges; only a true Wit::Optional on that field, directly or by applies to, makes it optional; a model carrying relay's own Wit set still gets option<f32>); all 3 fail with the Option wrapping disabled. crates/spar-codegen/tests/lifecycle_bindings.rs emitted_option_crate_cargo_checks (ignored; CI runs it) cargo-checks the emitted crate for a record with optional f32, record and enum fields against wit-bindgen's output; with the `.map(Into::into)` conversion removed it fails with 4 E0308 errors. crates/spar-hir-def/src/standard_properties.rs test_wit_property_set_resolved checks Wit::Optional resolves as a built-in aadlboolean. MUTANTS: cargo mutants --in-diff on this change, 4 jobs without a shared target dir, as CI runs it: 31 mutants, 24 caught, 3 missed, 4 unviable. The 3 misses (&& to || between the property name and its set in wit_optional, && to || between Wit::Optional and no applies-to clause, and deleting the "wit" arm of lookup_table) are each caught by a case added afterwards (field e, field f, test_wit_property_set_resolved), each confirmed by applying the mutant by hand.
+      VERIFIED 2026-12-23 on CI: PR #755 (squash f75c475): merge_group CI 50246357315, Verification Gate 50246357418, Lean Proofs 50246357328 all success.
     tags: [codegen, wit, data-model, aadl]
     links:
       - type: traces-to
@@ -3104,9 +3110,10 @@ artifacts:
   - id: REQ-CODEGEN-WIT-FIELD-NAME-001
     type: requirement
     title: A record field whose data subcomponent sets Wit::Name shall be named by it in WIT, in the Rust struct and in both bridges
-    status: implemented
+    status: verified
     description: |-
       Refs #709 (item 1f). cascade.wit's flight-state has a field `mode`, an AADL reserved word, so relay's model (relay#758) names the subcomponent `flight_mode` and sets Wit::Name => "mode". spar did not read it, so the WIT field was `flight-mode`. IMPLEMENTED: the built-in `Wit` property set gains Name (aadlstring). DataField carries wit_name, read from Wit::Name with the same precedence as Wit::Optional (the subcomponent's own association, else the data implementation's with `applies to` that subcomponent; only the qualified Wit::Name). The AADL name is kept. wit_gen names the WIT field by it; rust_gen names the struct field and both From bridges by it, so the Rust field equals the one wit-bindgen derives. wit_gen refuses a Wit::Name that is not lowercase kebab-case words of letters and digits, each starting with a letter, and refuses two fields of one record that would be one WIT field, naming both. A model cannot reference Wit::Package or Wit::Interface (both AADL reserved words), #756. ORACLE: crates/spar-codegen/tests/wit_field_name.rs, 4 cases (WIT, types.rs and both bridges use the override, directly and by applies to; the resolver keeps the AADL name and reads Wit::Name with AADL precedence, ignoring another set's Name, another Wit property and a later unrelated property; 7 non-identifiers refused and 3 identifiers accepted; two fields with one WIT name refused). crates/spar-codegen/tests/lifecycle_bindings.rs emitted_option_crate_cargo_checks (ignored; CI runs it) now also holds `flight_mode {Wit::Name => "mode"}`; with rust_gen naming fields by the AADL name it fails with E0560 and E0609, no field `flight_mode` on the binding's SensorFrame. MUTANTS: cargo mutants --in-diff against f75c475, 4 jobs without a shared target dir, as CI runs it: 20 mutants, 16 caught, 0 missed, 4 unviable.
+      VERIFIED 2026-12-23 on CI: PR #757 (squash 56d9776): merge_group CI 50326015339, Verification Gate 50326015432, Lean Proofs 50326015383 all success.
     tags: [codegen, wit, data-model, aadl]
     links:
       - type: traces-to
@@ -3122,9 +3129,10 @@ artifacts:
   - id: REQ-CODEGEN-WIT-EXTENDS-001
     type: requirement
     title: A data type's Data Modeling Annex properties shall be inherited through extends when codegen resolves its WIT shape
-    status: implemented
+    status: verified
     description: |-
       Refs #737, #709. GlobalScope::scalar_of and array_of read Data_Size, Data_Representation, Number_Representation, Base_Type and Dimension from a data type's own properties block only. The standard Base_Types declares 'data Float_32 extends Float' with 'Data_Model::Data_Representation => Float' only on Float, so a Base_Types::Float_32 record field lowered to u32 with exit 0 and no diagnostic (reproduced on main 9c3d228 with test-data/aadl2rust/base_types.aadl). IMPLEMENTED: data_type_property_chain collects the associations of the type and of every type it extends, child first, and both readers keep the first association per property, so an extending type overrides its parent. The walk stops after 32 levels, so an extends cycle terminates. ORACLE: crates/spar-hir-def/tests/data_shape_extends.rs, 6 cases (Float_32/Float_64 are f32/f64; two-level inheritance; child overrides parent for Number_Representation and Data_Size; an Array inherits representation, Base_Type and Dimension; an unsized chain stays Opaque; a cycle terminates). 4 fail on main's resolver; the two controls pass on both. CORPUS: resolve_data_shape over every data type and data implementation in test-data (2981 shapes, each directory loaded as one project), main vs this change: 6 differ, all Unsigned -> Float (Base_Types::Float_32/Float_64 in aadl2rust and Using::Float_32/Float_64 in aadlib producer_consumer_ba2, and the two aadl2rust records that hold one). This blocks #709 item 1a: a built-in Base_Types would otherwise ship the u32 lowering to every model.
+      VERIFIED 2026-12-23 on CI: PR #738 (squash 51840f4): merge_group CI 48476608861, Verification Gate 48476608752, Lean Proofs 48476608803 all success.
     tags: [codegen, wit, data-model, aadl, defect]
     links:
       - type: traces-to
@@ -6174,7 +6182,7 @@ artifacts:
       editorial layer above it, and SARIF consumers may legitimately want the
       unmerged rows.
     status: approved
-    release: v0.51.0
+    release: v0.52.0
     tags: [analysis, ux, diagnostics]
 
   - id: REQ-RENDER-METRICS-001
@@ -6200,7 +6208,7 @@ artifacts:
       would produce legible labels on a diagram that is still missing most of
       the model.
     status: proposed
-    release: v0.51.0
+    release: v0.52.0
     tags: [render, etch, layout]
 
   - id: REQ-RENDER-COMPOUND-001
@@ -6231,7 +6239,7 @@ artifacts:
       NOT CLAIMED: that this is a small change. It is the largest single item
       in this plan and the only one whose shape is not yet decided.
     status: proposed
-    release: v0.51.0
+    release: v0.52.0
     tags: [render, etch, layout, architecture]
 
   - id: REQ-RENDER-GOLDEN-001
@@ -6256,7 +6264,7 @@ artifacts:
       breakage in, so the baseline must be blessed after
       REQ-RENDER-COMPOUND-001 and not before.
     status: proposed
-    release: v0.51.0
+    release: v0.52.0
     tags: [render, guardrail, testing]
 
   - id: REQ-SYSML2-FLOWS-MODES-001
@@ -6270,7 +6278,7 @@ artifacts:
       NOT CLAIMED: that spar defines how flows and modes SHOULD be expressed in SysML v2. That is the RTESC working group's to settle. If they publish a form, spar adopts it; until then spar's expression is a proposal and must be labelled as one wherever it is emitted.
       DECIDED 2026-11-07 by the maintainer (notice 20261106T173443-f9d276, option proposal-lib): spar reads end-to-end flows and their latency budget from a separate, labelled SparFlowsProposal SysML v2 package (beside, never patching, the CC-BY-ND AADL library), e.g. a metadata def EndToEndFlow { flows; latency_budget; }; every emitted result names it as spar's proposal. Moved to v0.50.0 by DEC-RELEASE-V049-SCOPE-001.
     status: approved
-    release: v0.51.0
+    release: v0.52.0
     tags: [sysml2, northstar, flows, modes, analysis, interop]
     links:
       - type: traces-to
@@ -7312,7 +7320,7 @@ artifacts:
       command would make that disagreement easier to reach, not smaller. That
       mismatch is its own requirement and is not yet reproduced here.
     status: approved
-    release: v0.51.0
+    release: v0.52.0
     tags: [tsn, cli, synthesis, interop]
 
   - id: REQ-DBC-CYCLE-TIME-001
@@ -7555,7 +7563,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-16T03:14:13Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CI-MUTANTS-IN-DIFF-001
     type: requirement
@@ -7679,9 +7687,10 @@ artifacts:
   - id: REQ-RTA-DEADLINE-LE-PERIOD-001
     type: requirement
     title: A fixed-priority response-time analysis shall refuse a thread whose Deadline exceeds its Period rather than report a bound
-    status: implemented
+    status: verified
     description: |-
       Refs #732. rta and arinc653_supply_rta run the single-job recurrence (scheduling_verified::compute_response_time_jittered_blocking), which examines only the first job of the level-i busy period. That is exact while R <= T: with own jitter folded into R, the next job of the thread cannot be released inside the busy period. R <= D <= T guarantees it. With D > T a converged R in (T, D] can hide a later job that misses (Lehoczky 1990). On the #732 model (hi T=8 C=3 D=8 Priority 10; lo T=5 C=3 D=6 Priority 1) spar 0.49.0 printed 'response time 6.00 ms <= deadline 6.00 ms' for lo and exited 0, while lo's second job finishes at 12 > 11. Both passes now emit an Error naming the thread, its Deadline and its Period, and report no response time for it. The refused thread stays in the priority-ordered set, so lower-priority threads still count its interference. ORACLES: CLI tests crates/spar-cli/tests/rta_deadline_gt_period.rs (the #732 model exits 1 with one rta line for lo naming 'Deadline 6.00 ms > Period 5.00 ms'; control with D = T still reports an ordinary miss); rta unit tests (the #732 model, a refused high-priority thread still giving R_lo = 9 ms rather than 3 ms, and the D = T boundary); arinc_supply unit test on the #331 golden model with t1 given D = 6000 us > T = 5000 us (t1 refused, t2/t3 keep 1570 us, which counts t1). NOT CLAIMED: arbitrary-deadline busy-period analysis. A model with D > T that the multi-job analysis would accept is now refused; that analysis and its Lean extension are a follow-up.
+      VERIFIED 2026-12-23 on CI: PR #733 (squash 9c3d228): merge_group CI 48429461068, Verification Gate 48429461501, Lean Proofs 48429461205 all success.
     tags: [rta, arinc653, scheduling, aadl, bug, soundness]
     links:
       - type: traces-to
@@ -7976,7 +7985,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:49Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-RELEASE-OPENVSX-001
     type: requirement
@@ -7991,7 +8000,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:49Z
-    release: v0.51.0
+    release: v0.52.0
   - id: REQ-RELEASE-VEX-001
     type: requirement
     title: Each release shall publish a CycloneDX VEX document for the shipped lockfile, signed with the other assets, and re-issue it when an advisory lands
@@ -8005,7 +8014,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:49Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-RELEASE-MUSL-001
     type: requirement
@@ -8040,7 +8049,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-13T00:00:00Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-DEPS-ROWAN-SYNC-001
     type: requirement
@@ -8055,7 +8064,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:49Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-AADL-UNDECLARED-PROPERTY-SET-001
     type: requirement
@@ -8077,9 +8086,10 @@ artifacts:
   - id: REQ-AADL-UNDECLARED-PROPERTY-NAME-001
     type: requirement
     title: A property association naming a property that its declared property set does not declare shall be reported, and spar codegen shall report both shapes
-    status: implemented
+    status: verified
     description: |-
       Refs #445. Two gaps left after REQ-AADL-UNDECLARED-PROPERTY-SET-001 (v0.49.0). (1) gale's shape, reproduced on spar 0.49.0: a loaded property set My_Props declares only Region and a system sets My_Props::Dregion => 3; spar parse exits 0 and spar analyze reports nothing about Dregion. (2) spar codegen, the command the issue's reproduction used, did not run the property-set check, so Nonsense_Properties::Not_A_Real_Thing still gave no diagnostic and exit 0 there. IMPLEMENTED: property_set_refs::check_property_set_refs also reports each association whose set a loaded file declares but whose name resolves to neither a property nor a constant of that set (GlobalScope::resolve_property, case-insensitive), once per association name, as a Warning. spar codegen runs the same check and prints its Warnings and Infos before generating; its exit status is unchanged, matching analyze, where these are Warnings. SCOPE: only sets a loaded file declares are checked for names. The predeclared sets come from spar's own tables in spar_hir_def::standard_properties, which are incomplete: on the corpus, checking them would add 271 reports of Communication_Properties::Timing, an AS5506 property the table lacks. CORPUS (2084 test-data files, each directory loaded as one project): 80 new Warnings, all in the five HawkeyeUAV VERDICT models (ModelA 4, B/C1/C2/D 19 each), where the models use VERDICT_Properties names (situated, flowType, the *DAL properties) that the VERDICT_Properties.aadl beside them does not declare; checked by hand on ModelA. ORACLES: crates/spar-cli/tests/undeclared_property_set.rs, 6 new cases: an undeclared name in a loaded set is a Warning naming set and name; the declared name in another letter case is silent; a repeated name is reported once; codegen warns on an undeclared set and on an undeclared name, exits 0 and still writes; codegen is silent on a declared property. NOT CLAIMED: names in predeclared sets; the stricter rule that a set must be named in the package's with clause; failing codegen on these Warnings.
+      VERIFIED 2026-12-23 on CI: PR #736 (squash b7ff764): merge_group CI 48465334385, Verification Gate 48465334389, Lean Proofs 48465334410 all success.
     tags: [aadl, properties, name-resolution, codegen, defect]
     links:
       - type: traces-to
@@ -8103,7 +8113,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:50Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CI-FIXTURE-PODMAN-PREFLIGHT-001
     type: requirement
@@ -8171,7 +8181,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-26T00:40:00Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CI-MUTANTS-WEEKLY-KILLRATE-001
     type: requirement
@@ -8204,7 +8214,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:39:50Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-VERIFY-GATE-SCOPE-001
     type: requirement
@@ -8239,7 +8249,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-10-29T05:44:46Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-ANALYSIS-CONNECTION-BINDING-RESOLVE-001
     type: requirement
@@ -8335,7 +8345,7 @@ artifacts:
     title: The OSATE corpus shall be a required gate, and at least one spar analysis shall be compared with OSATE's own output
     status: proposed
     description: "Triaged from #572. Today the 548 vendored OSATE examples are parse-only and osate-corpus is not required; the 11 .aaxl2 instance goldens compare structure and 11 property values only and have no recorded generation run; no spar analysis result (RTA, latency, flow, EMV2) is compared with OSATE. Acceptance: (1) osate-corpus runs as a required check with a ratchet on spar-gaps.txt; (2) the instance goldens are regenerated by the headless OSATE 2.18 app in a recorded, re-runnable job, with the tool version and command stored next to the files; (3) at least one analysis (flow latency or EMV2 fault tree first) is compared with OSATE's output on the corpus models that support it, with a divergence ledger."
-    release: v0.51.0
+    release: v0.52.0
     tags: [ci, interop, oracle]
 
   - id: REQ-DBC-CYCLE-TIME-CONSUMED-001
@@ -8343,7 +8353,7 @@ artifacts:
     title: An analysis that needs a CAN frame's rate shall read the transmitting port's Output_Rate
     status: proposed
     description: "Follow-up to REQ-DBC-CYCLE-TIME-001 (#476). Ingest now writes a frame's GenMsgCycleTime as Communication_Properties::Output_Rate on the transmitter's out port, but no analysis reads a port's Output_Rate: bus_bandwidth takes the rate from Period on the source COMPONENT (get_period_for_component), and a CAN node sends frames at several rates, so a component Period cannot carry them. cqf_synth will never see CAN streams, because the CAN bus deliberately has no Switch_Type. So an ingested model now states its rates, while bus_bandwidth on it still computes no CAN load. Requirement: bus_bandwidth (and any other per-connection rate consumer) reads the source port's Output_Rate when present, ahead of the component Period. Oracle: a DBC with two frames on one node at 10 ms and 100 ms, 8 bytes each, yields the summed per-frame load on CAN_Bus; red on main."
-    release: v0.51.0
+    release: v0.52.0
     tags: [dbc, can, analysis, follow-up]
     links:
       - type: traces-to
@@ -8362,7 +8372,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-TRACE-HANDOFF-CHECK-001
     type: requirement
@@ -8377,7 +8387,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-TRACE-BUDGET-WCET-001
     type: requirement
@@ -8394,7 +8404,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CODEGEN-WIT-CONN-MISMATCH-001
     type: requirement
@@ -8409,7 +8419,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-PROOF-TRUST-ESCAPE-LEDGER-001
     type: requirement
@@ -8424,7 +8434,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CI-KANI-EXECUTED-001
     type: requirement
@@ -8439,7 +8449,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-PROOF-CHECK-REQUIRED-001
     type: requirement
@@ -8456,7 +8466,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-RELEASE-BUNDLE-001
     type: requirement
@@ -8471,7 +8481,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-RELEASE-BUNDLE-NEG-001
     type: requirement
@@ -8486,7 +8496,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CI-GATE-INVENTORY-001
     type: requirement
@@ -8501,7 +8511,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-CI-GATE-WASI-001
     type: requirement
@@ -8516,7 +8526,7 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-19T22:38:26Z
-    release: v0.51.0
+    release: v0.52.0
 
   - id: REQ-EMIT-ARCHITECTURE-V1-001
     type: requirement
@@ -8643,10 +8653,11 @@ artifacts:
   - id: REQ-INSTANCE-LIMIT-001
     type: requirement
     title: Instantiation shall refuse a model that expands to more instances than a limit, and shall never return a part of one
-    status: implemented
+    status: verified
     description: |-
       Array sizes, nested subcomponents, nested feature groups and connections between arrays each multiply, so a short model can expand to more instances than fit in memory. IMPLEMENTED: SystemInstance::try_instantiate takes a limit and returns TooManyInstances when the model is over it. It is an error and not a diagnostic because most commands do not read instance diagnostics, and an analysis of a part of a model could report that everything is fine. Three things are held to the limit, each on its own. (1) Everything expanded from declarations: components, features, members of feature groups, connections, flows and modes. It is checked before each component and each feature, so the expansion stops within one component of the limit. (2) The end-to-end connections, together with the members of connected feature groups that match nothing, each of which is reported. All_To_All pairs are counted before they are allocated, and the search for sources and destinations stops at one more than fits, so paths that multiply from level to level are not followed to their end. (3) The data copied into the instances, at 1 KiB for each allowed instance and never less than 1 MiB: every instance has its own copy of its properties, its error models, its names and its lists of modes, and every system operation mode lists every component that has modes. The number of instances says little about these. A property counts as 256 bytes and 8 for each character, so this is an estimate of the memory and not a measurement. The default is 500000 instances. spar takes --max-instances <n> with any command, and every command instantiates through one function, so none can skip the limit: over it, spar prints the error, exits 1 and writes nothing to stdout. spar-mcp returns MODEL_TOO_LARGE; spar-wasm returns its existing no-root error with the reason. SystemInstance::instantiate keeps its signature and panics over the default limit; Database::instantiate returns None, and Database::try_instantiate gives the reason.
       NOT CLAIMED: a limit on time. Matching the members of two feature groups on one connection compares each with each. A limit on the data of one declaration: it is checked between declarations, so a single one can go over by its own size. The number of system operation modes keeps its own cap (MAX_SOMS), which cuts the list off with a diagnostic.
+      VERIFIED 2026-12-23 on CI: PR #765 (squash 2b32a28): merge_group CI 51181690500, Verification Gate 51181690620, Lean Proofs 51181690513 all success.
     tags: [instance, cli, robustness]
     links:
       - type: traces-to
@@ -8655,4 +8666,84 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-19T04:40:00Z
+    release: v0.51.0
+
+  - id: REQ-ARINC-ISOLATION-ORDER-001
+    type: requirement
+    title: "ARINC-PARTITION-ISOLATION shall find data shared by two partitions whatever the order in which the ends of its access connections are written and however deep the processes are nested"
+    status: verified
+    description: |-
+      The order of the two ends of an access connection carries no meaning. The rule starts at the ends of the declared connection and follows the inner connections in either order, to any depth the instance model has and without regard to case (declared_ends, innermost_ends in crates/spar-analysis/src/arinc653.rs). The accessed component is the side that is the data itself or provides it. Each end is followed once, so connections doubled on every level cannot multiply the work.
+      An access feature that nothing outside is connected to is in no semantic connection of the instance model. The rule follows it on its own: if it leads to a data component, that is the shared data, otherwise the component with the feature stands for it.
+      SCOPE: data access features and the connections between them. The semantic connections are unchanged, so no other analysis changes.
+      VERIFIED 2026-12-23 on CI: Verification Gate 51254965021 on PR #767 (065baab, Cargo.toml 0.51.0) ran TEST-ARINC-ISOLATION-ORDER-001 [ OK ].
+    tags: [arinc653, analysis, safety, bug]
+    links:
+      - type: traces-to
+        target: REQ-ARINC-ISOLATION-FP-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T21:35:37Z
+    release: v0.51.0
+
+  - id: REQ-ARINC-WINDOW-PERIOD-001
+    type: requirement
+    title: "ARINC-WINDOW-UTILIZATION shall count each partition once per period of its own and decide in exact arithmetic"
+    status: verified
+    description: |-
+      Each partition counts with its execution time divided by its own Period: two partitions of 4 ms every 5 ms need 160 % of a processor. One without a Period, or with a Period of zero, counts once per major frame.
+      The verdict compares integers in picoseconds over a common denominator. If that does not fit 128 bits, every term is rounded up, so an overload is never reported as fitting; a set within 1/2^64 per partition of full load can then be reported as too much. The percentage of an overload is rounded up, so the text cannot say 100.0 %.
+      SCOPE: the virtual processors declared in a processor that has a Period, each with an execution time of its own. A sum of at most 100 % does not show that the windows can be placed in the frame.
+      VERIFIED 2026-12-23 on CI: Verification Gate 51254965021 on PR #767 (065baab, Cargo.toml 0.51.0) ran TEST-ARINC-WINDOW-PERIOD-001 [ OK ].
+    tags: [arinc653, analysis, timing, safety, bug]
+    links:
+      - type: traces-to
+        target: REQ-ARINC-005
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T21:35:37Z
+    release: v0.51.0
+
+  - id: REQ-MODES-SMV-TRIGGERS-001
+    type: requirement
+    title: "The NuSMV export of mode state machines shall make each trigger a free input and stay in the mode without one"
+    status: verified
+    description: |-
+      Each trigger is a boolean input variable (IVAR). A transition can be taken only when one of its triggers is present, a mode with none to take stays, and with several to take the next mode is any one of exactly those.
+      AS5506 section 12 gives every transition a trigger. One without a trigger in the instance model (`-[]->`, which the parser accepts, or a name the lowering drops) has a condition that spar does not know, so it gets an input of its own: it may be taken in any step and may wait.
+      Names are NuSMV identifiers. Mode, input, instance and module names are all different from each other and from the reserved words, and a mode spelled in another case in a transition is the declared mode.
+      The header of the export lists what is not translated: connections between triggers, containment and activation, modes taken over from the parent, time and queues.
+      SCOPE: the syntax follows the NuSMV manual. NuSMV itself is not run.
+      VERIFIED 2026-12-23 on CI: Verification Gate 51254965021 on PR #767 (065baab, Cargo.toml 0.51.0) ran TEST-MODES-SMV-TRIGGERS-001 [ OK ].
+    tags: [modes, analysis, export, as5506-ch12, bug]
+    links:
+      - type: traces-to
+        target: REQ-ANALYSIS-009
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T21:35:37Z
+    release: v0.51.0
+
+  - id: REQ-VERIFY-UNKNOWN-NAMES-001
+    type: requirement
+    title: spar verify shall refuse an analysis name or a root that does not exist
+    status: verified
+    description: |-
+      THE REQUIREMENT. (1) Before a model is read, every analysis name in a requirement or an assertion is compared, exactly, with the names a diagnostic of `spar verify` can carry; each unknown one is reported with the id of its entry and the list of valid names. (2) A root that names no component implementation is reported, with the implementations that exist, before any analysis runs. Both exit 1 with an empty stdout in text and JSON; 2 stays reserved for a usage error (REQ-CLI-UNKNOWN-OPTION-001).
+      VALID NAMES are those of AnalysisRunner::register_all plus category_check, extends_rules, naming and property_sets, which come from ItemTree checks that are not registered passes.
+      SCOPE: analysis names and the root of `spar verify`.
+      VERIFIED 2026-12-23 on CI: Verification Gate 51254965021 on PR #767 (065baab, Cargo.toml 0.51.0) ran TEST-VERIFY-UNKNOWN-NAMES-001 [ OK ].
+    tags: [cli, verify, assertions, soundness, defect]
+    links:
+      - type: traces-to
+        target: REQ-VERIFY-001
+      - type: traces-to
+        target: REQ-CLI-UNKNOWN-OPTION-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T22:00:00Z
     release: v0.51.0
