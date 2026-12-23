@@ -8747,3 +8747,21 @@ artifacts:
       model: claude-opus-5-6
       timestamp: 2026-12-22T22:00:00Z
     release: v0.51.0
+
+  - id: REQ-AADL-PROPERTY-ONE-NAME-001
+    type: requirement
+    title: A property named with and without its property set shall be one property
+    status: implemented
+    description: |-
+      AS5506 lets a model name a property of a predeclared set without the set: `Period` is `Timing_Properties::Period`. spar kept the two names apart and asked for the qualified one first. So when a type stated `Timing_Properties::Compute_Execution_Time` and a subcomponent, an extension or an `applies to` stated `Compute_Execution_Time`, the overridden value still counted. Up to v0.51.0 a thread with 20 ms of execution time every 10 ms could so be reported as 10 % load, and `spar emit` could write an overridden address. The other order was right.
+      Now both names lead to one entry when the model is read, so the later association counts for each analysis, for inheritance and for the emitters, and `+=>` and modal values follow the same entry. The name is still shown as it was written. It holds for the predeclared sets, for the sets spar defines, and for ARINC653 and Data_Model, which spar reads by either name.
+      NOT CLAIMED: `Output_Rate`, which two sets have, stays apart, and so does each property of another user-defined set.
+    release: v0.51.1
+    tags: [aadl, properties, analysis, bug]
+    links:
+      - type: depends-on
+        target: REQ-AADL-PROPERTY-INHERIT-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-23T14:40:00Z

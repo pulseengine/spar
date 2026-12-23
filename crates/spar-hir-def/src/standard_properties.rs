@@ -744,6 +744,68 @@ pub fn standard_property_type(set_name: &str, property_name: &str) -> Option<&'s
         .map(|&(_, ty)| ty)
 }
 
+/// The sets AS5506 predeclares. Their properties may be named without the set.
+const PREDECLARED_SETS: &[&str] = &[
+    "Timing_Properties",
+    "Communication_Properties",
+    "Memory_Properties",
+    "Deployment_Properties",
+    "Thread_Properties",
+    "Programming_Properties",
+    "Modeling_Properties",
+    "AADL_Project",
+];
+
+/// Further sets whose properties spar also reads without the set. spar has no
+/// table for the two annex sets.
+const ANNEX_SETS: &[&str] = &["ARINC653", "Data_Model"];
+
+/// Whether `set::name` and a bare `name` are the same property.
+///
+/// They are for each property of a predeclared set, and for those of the sets
+/// spar defines and of two annexes, which spar reads by either name. A name
+/// that two of these have, such as `Output_Rate`, is ambiguous without its set,
+/// and a user's `My_Set::Period` is not `Period`: neither is the same.
+pub fn is_named_without_set(set: &str, name: &str) -> bool {
+    let is_in = |sets: &[&str]| sets.iter().any(|s| s.eq_ignore_ascii_case(set));
+    let predeclared = is_in(PREDECLARED_SETS);
+    if !predeclared && !is_in(ANNEX_SETS) && !is_in(STANDARD_PROPERTY_SET_NAMES) {
+        return false;
+    }
+    let owners = owners_of(name);
+    match owners {
+        // Not every property of a predeclared set or an annex is in a table.
+        [] => true,
+        // All predeclared sets are one name space.
+        [one] => one.eq_ignore_ascii_case(set) || (predeclared && PREDECLARED_SETS.contains(one)),
+        _ => false,
+    }
+}
+
+/// The sets that have a property `name`, with one entry for all predeclared.
+fn owners_of(name: &str) -> &'static [&'static str] {
+    type Owners = std::collections::HashMap<String, Vec<&'static str>>;
+    static OWNERS: std::sync::OnceLock<Owners> = std::sync::OnceLock::new();
+    let owners = OWNERS.get_or_init(|| {
+        let mut owners = Owners::new();
+        let listed = all_standard_properties().into_iter();
+        let listed = listed.map(|p| (p.property_set, p.name));
+        for (set, name) in listed.chain(INHERIT_PROPERTIES.iter().map(|p| (p.property_set, p.name)))
+        {
+            let sets = owners.entry(name.to_ascii_lowercase()).or_default();
+            let known = |s: &&str| {
+                *s == set || (PREDECLARED_SETS.contains(s) && PREDECLARED_SETS.contains(&set))
+            };
+            if !sets.iter().any(known) {
+                sets.push(set);
+            }
+        }
+        owners
+    });
+    let found = owners.get(&name.to_ascii_lowercase());
+    found.map_or(&[], Vec::as_slice)
+}
+
 // ── `inherit` properties (REQ-AADL-PROPERTY-INHERIT-001) ─────────────
 //
 // A property declared `inherit` takes its value from the CONTAINING
@@ -1134,6 +1196,34 @@ pub fn inherit_property(set: &str, name: &str) -> Option<&'static InheritPropert
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // rivet: verifies REQ-AADL-PROPERTY-ONE-NAME-001
+    #[test]
+    fn which_properties_need_no_set() {
+        for (set, name) in [
+            ("Timing_Properties", "Period"),
+            ("timing_properties", "PERIOD"),
+            ("Memory_Properties", "Base_Address"),
+            ("Deployment_Properties", "Actual_Memory_Binding"),
+            // Not in spar's tables.
+            ("Memory_Properties", "Not_Listed"),
+            ("ARINC653", "Module_Major_Frame"),
+            ("Data_Model", "Data_Representation"),
+            ("Spar_Timing", "Interrupt_Latency_Bound"),
+        ] {
+            assert!(is_named_without_set(set, name), "{set}::{name}");
+        }
+        for (set, name) in [
+            ("My_Set", "Period"),
+            ("My_Set", "Mine"),
+            ("ARINC653", "Period"),
+            ("Spar_Timing", "Period"),
+            ("Communication_Properties", "Output_Rate"),
+            ("Spar_Network", "Output_Rate"),
+        ] {
+            assert!(!is_named_without_set(set, name), "{set}::{name}");
+        }
+    }
 
     // rivet: verifies REQ-AADL-PROPERTY-INHERIT-001
     #[test]

@@ -646,11 +646,10 @@ impl SystemInstance {
     /// `reference (...)` terms: the declaring component when the value came
     /// through `applies to`, otherwise `comp` itself.
     ///
-    /// Callers read a property under its qualified key and fall back to its
-    /// bare key only when the qualified key holds NO VALUE. The context is
-    /// taken from whichever key the value was read from — the two keys are
-    /// separate entries, and a qualified local value beside a bare
-    /// `applies to` value must not borrow the latter's context.
+    /// Callers read a property under its qualified name and fall back to its
+    /// bare name only when the qualified one has NO VALUE. Most properties are
+    /// one entry under both names ([`PropertyMap::key`]). For the others the
+    /// context is taken from the entry the value was read from.
     pub fn reference_context(
         &self,
         comp: ComponentInstanceIdx,
@@ -3698,68 +3697,44 @@ impl<'a> Builder<'a> {
                 if !prop.accepts(comp.category, is_impl) {
                     continue;
                 }
-                let keys: [Key; 2] = [
-                    (CiName::from_str(""), CiName::from_str(prop.name)),
-                    (
-                        CiName::from_str(prop.property_set),
-                        CiName::from_str(prop.name),
-                    ),
-                ];
+                let key: Key = PropertyMap::key(prop.property_set, prop.name);
                 // A component's own value — including a recovery value an
                 // unresolvable `applies to` left on it — blocks inheritance.
                 let own = self
                     .property_maps
                     .get(&idx)
-                    .is_some_and(|m| keys.iter().any(|k| m.has_key(k)));
+                    .is_some_and(|m| m.has_key(&key));
                 if own {
                     continue;
                 }
                 // An ancestor's value is a source only if it is its own: a
                 // recovery value is skipped and the walk goes on up.
-                let source_keys = |a: ComponentInstanceIdx| -> Vec<&Key> {
-                    self.property_maps.get(&a).map_or_else(Vec::new, |m| {
-                        keys.iter()
-                            .filter(|k| {
-                                m.has_key(k)
-                                    && !self.applies_to_fallbacks.contains(&(a, (*k).clone()))
-                            })
-                            .collect()
-                    })
+                let is_source = |a: ComponentInstanceIdx| {
+                    let has = self.property_maps.get(&a).is_some_and(|m| m.has_key(&key));
+                    has && !self.applies_to_fallbacks.contains(&(a, key.clone()))
                 };
                 let mut ancestor = comp.parent;
                 while let Some(a) = ancestor {
-                    let from = source_keys(a);
-                    if !from.is_empty() {
+                    if is_source(a) {
                         let map = &self.property_maps[&a];
-                        for key in from {
-                            if let Some(values) = map.values_for_key(key) {
-                                let ctx = map.reference_context_for_key(key).unwrap_or(a);
-                                let origins = map.sources_for_key(key).to_vec();
-                                // A modal value is inherited with its
-                                // modes, still named by its declarer, AND
-                                // with its provenance.
-                                let modal = map.modal_for_key(key).cloned();
-                                for value in values {
-                                    self.copied.add_property(value);
-                                }
-                                for origin in &origins {
-                                    self.copied.add_source(origin);
-                                }
-                                self.copied.add_modal(modal.as_ref());
-                                // The caller reports it.
-                                if self.copied.is_over() {
-                                    return;
-                                }
-                                additions.push((
-                                    idx,
-                                    key.clone(),
-                                    values.clone(),
-                                    ctx,
-                                    a,
-                                    origins,
-                                    modal,
-                                ));
+                        if let Some(values) = map.values_for_key(&key) {
+                            let ctx = map.reference_context_for_key(&key).unwrap_or(a);
+                            let origins = map.sources_for_key(&key).to_vec();
+                            // A modal value is inherited with its modes, still
+                            // named by its declarer, AND with its provenance.
+                            let modal = map.modal_for_key(&key).cloned();
+                            for value in values {
+                                self.copied.add_property(value);
                             }
+                            for origin in &origins {
+                                self.copied.add_source(origin);
+                            }
+                            self.copied.add_modal(modal.as_ref());
+                            // The caller reports it.
+                            if self.copied.is_over() {
+                                return;
+                            }
+                            additions.push((idx, key, values.clone(), ctx, a, origins, modal));
                         }
                         break;
                     }
@@ -6698,11 +6673,11 @@ end R;
     // rivet: verifies REQ-AADL-REF-CONTEXT-001
     #[test]
     #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
-    fn the_context_follows_the_key_the_value_was_read_from() {
-        // A QUALIFIED local value (context: the holder) beside an
-        // UNQUALIFIED `applies to` value from the root. Callers read the
-        // qualified key first, so the context must be the qualified key's —
-        // the holder — and not the bare key's root.
+    fn the_context_follows_the_value_that_counts() {
+        // A QUALIFIED local value (context: the holder), then an UNQUALIFIED
+        // `applies to` value from the root. Both name one property
+        // (REQ-AADL-PROPERTY-ONE-NAME-001), so the later one counts, with its
+        // context. The other way round the holder is the context again.
         use crate::properties::PropertyValue;
         let mut inst = instantiate_aadl(CTX_MODEL, "C", "Top", "impl");
         let sub = by_path(&inst, "Top.impl/sub");
@@ -6719,11 +6694,13 @@ end R;
         let map = inst.property_maps.entry(sub).or_default();
         map.add(pv(Some("Deployment_Properties"), "reference (cpu)"));
         map.add_with_reference_context(pv(None, "reference (cpu)"), root);
-        assert_eq!(
-            inst.reference_context(sub, "Deployment_Properties", "Actual_Processor_Binding"),
-            sub,
-            "the qualified value is the one read, and it has no applies-to context"
-        );
+        let ctx = |inst: &SystemInstance| {
+            inst.reference_context(sub, "Deployment_Properties", "Actual_Processor_Binding")
+        };
+        assert_eq!(ctx(&inst), root);
+        let map = inst.property_maps.entry(sub).or_default();
+        map.add(pv(Some("Deployment_Properties"), "reference (cpu)"));
+        assert_eq!(ctx(&inst), sub, "a value of its own has no other context");
         // With only the bare key present, its recorded context is used.
         let only_bare = by_path(&inst, "Top.impl/sub/app/t");
         inst.property_maps
@@ -7240,19 +7217,16 @@ end J;
     #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
     fn a_local_value_wins_over_the_inherited_one() {
         // (c) `t2` has its own Priority, its own bare `Period` (while `app`'s
-        // is QUALIFIED — a different map key, the same property), and its own
+        // is QUALIFIED, the same property), and its own
         // binding, applied by Top.impl to `app.t2`.
         let inst = instantiate_aadl(INHERIT_MODEL, "I", "Top", "impl");
         let t2 = by_path(&inst, "Top.impl/app/t2");
         let cpu2 = by_path(&inst, "Top.impl/cpu2");
         let p = inst.properties_for(t2);
         assert_eq!(p.get("", "Priority"), Some("5"));
-        assert_eq!(p.get("", "Period"), Some("5 ms"));
-        assert_eq!(
-            p.get("Timing_Properties", "Period"),
-            None,
-            "a bare local Period blocks the ancestor's qualified one"
-        );
+        for set in ["", "Timing_Properties"] {
+            assert_eq!(p.get(set, "Period"), Some("5 ms"), "{set}");
+        }
         assert_eq!(
             p.get("", "Actual_Processor_Binding"),
             Some("(reference (cpu2))")
@@ -7261,11 +7235,10 @@ end J;
         assert_eq!(inst.resolve_reference(ctx, "cpu2"), Some(cpu2));
         // Nearest ancestor wins: `t` takes `app`'s 10 ms, not Top's 100 ms.
         let t = by_path(&inst, "Top.impl/app/t");
-        assert_eq!(
-            inst.properties_for(t).get("Timing_Properties", "Period"),
-            Some("10 ms")
-        );
-        assert_eq!(inst.properties_for(t).get("", "Period"), None);
+        for set in ["", "Timing_Properties"] {
+            let period = inst.properties_for(t).get(set, "Period");
+            assert_eq!(period, Some("10 ms"), "{set}");
+        }
         assert_eq!(inst.properties_for(t).get("", "Priority"), Some("9"));
     }
 

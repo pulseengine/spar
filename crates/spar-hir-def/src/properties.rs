@@ -94,7 +94,12 @@ pub enum PropertySource {
 /// A collection of resolved property values for a model element.
 ///
 /// Properties are keyed by `(property_set_ci, property_name_ci)` where
-/// the property set key is empty string for unqualified properties.
+/// the property set key is empty string for unqualified properties, and for
+/// qualified ones that need no set
+/// ([`is_named_without_set`](crate::standard_properties::is_named_without_set)):
+/// `Timing_Properties::Period` and `Period` are one property, so the later
+/// association overrides the earlier one however each is written. A query may
+/// use either name, and a [`PropertyValue`] keeps the name it was given.
 /// Multiple values for the same key are possible via `+=>` append.
 ///
 /// Equality compares the values, their reference contexts and their modal
@@ -206,12 +211,7 @@ impl PropertyMap {
         }
         let prop = PropertyValue { value, ..prop };
 
-        let set_key = match &prop.name.property_set {
-            Some(ps) => CiName::new(ps),
-            None => CiName::from_str(""),
-        };
-        let name_key = CiName::new(&prop.name.property_name);
-        let key = (set_key, name_key);
+        let key = Self::key_of(&prop.name);
 
         // A modal binding belongs to the one association it came from: a later
         // assignment replaces it, and an append to a modal value is not
@@ -243,13 +243,7 @@ impl PropertyMap {
         prop: PropertyValue,
         ctx: crate::instance::ComponentInstanceIdx,
     ) {
-        let key = (
-            match &prop.name.property_set {
-                Some(ps) => CiName::new(ps),
-                None => CiName::from_str(""),
-            },
-            CiName::new(&prop.name.property_name),
-        );
+        let key = Self::key_of(&prop.name);
         let had_value = !prop.value.trim().is_empty();
         self.add_from(prop, PropertySource::Contained { declarer: ctx });
         if had_value {
@@ -329,15 +323,20 @@ impl PropertyMap {
     }
 
     /// The map key a property reference is stored under: `(set, name)`,
-    /// case-folded, with `""` as the set of an unqualified reference.
+    /// case-folded, with `""` as the set of a reference that has none or needs
+    /// none.
     pub(crate) fn key_of(name: &PropertyRef) -> (CiName, CiName) {
-        (
-            match &name.property_set {
-                Some(ps) => CiName::new(ps),
-                None => CiName::from_str(""),
-            },
-            CiName::new(&name.property_name),
-        )
+        let set = name.property_set.as_ref().map_or("", Name::as_str);
+        Self::key(set, name.property_name.as_str())
+    }
+
+    /// The map key for the property `name` of `set`.
+    pub fn key(set: &str, name: &str) -> (CiName, CiName) {
+        let set = match crate::standard_properties::is_named_without_set(set, name) {
+            true => "",
+            false => set,
+        };
+        (CiName::from_str(set), CiName::from_str(name))
     }
 
     /// Whether the map holds a value under the key `(set, name)` exactly.
@@ -414,9 +413,7 @@ impl PropertyMap {
         set: &str,
         name: &str,
     ) -> Option<crate::instance::ComponentInstanceIdx> {
-        self.ref_ctx
-            .get(&(CiName::from_str(set), CiName::from_str(name)))
-            .copied()
+        self.ref_ctx.get(&Self::key(set, name)).copied()
     }
 
     /// Look up a property value by property set and name.
@@ -431,10 +428,8 @@ impl PropertyMap {
     /// compute anything from it. [`Self::iter`] still yields it, so
     /// `property_rules` can report it and instance output can show it.
     pub fn get(&self, set: &str, name: &str) -> Option<&str> {
-        let set_key = CiName::from_str(set);
-        let name_key = CiName::from_str(name);
         self.props
-            .get(&(set_key, name_key))
+            .get(&Self::key(set, name))
             .and_then(|vals| vals.first())
             .filter(|pv| !pv.is_arithmetic())
             .map(|pv| pv.value.as_str())
@@ -445,10 +440,8 @@ impl PropertyMap {
     /// Returns the typed expression of the most recent assignment, or `None`
     /// if no value exists or if the value has no typed expression.
     pub fn get_typed(&self, set: &str, name: &str) -> Option<&PropertyExpr> {
-        let set_key = CiName::from_str(set);
-        let name_key = CiName::from_str(name);
         self.props
-            .get(&(set_key, name_key))
+            .get(&Self::key(set, name))
             .and_then(|vals| vals.first())
             .filter(|pv| !pv.is_arithmetic())
             .and_then(|pv| pv.typed_expr.as_ref())
@@ -458,10 +451,8 @@ impl PropertyMap {
     ///
     /// Returns all values including appended ones, in order.
     pub fn get_all(&self, set: &str, name: &str) -> Vec<&str> {
-        let set_key = CiName::from_str(set);
-        let name_key = CiName::from_str(name);
         self.props
-            .get(&(set_key, name_key))
+            .get(&Self::key(set, name))
             .map(|vals| {
                 vals.iter()
                     .filter(|pv| !pv.is_arithmetic())
@@ -584,6 +575,38 @@ mod tests {
             typed_expr: None,
             is_append,
         }
+    }
+
+    // rivet: verifies REQ-AADL-PROPERTY-ONE-NAME-001
+    #[test]
+    fn a_property_is_one_with_and_without_its_set() {
+        const SET: Option<&str> = Some("Timing_Properties");
+        for (first, second) in [(SET, None), (None, SET), (SET, SET), (None, None)] {
+            let mut map = PropertyMap::new();
+            map.add(make_prop(first, "Period", "10 ms", false));
+            map.add(make_prop(second, "period", "20 ms", false));
+            for set in ["", "Timing_Properties"] {
+                assert_eq!(
+                    map.get(set, "Period"),
+                    Some("20 ms"),
+                    "{first:?} {second:?}"
+                );
+            }
+            assert_eq!(map.len(), 1);
+            // The name is shown as it was written.
+            let (_, values) = map.iter().next().unwrap();
+            assert_eq!(values[0].name.property_set.is_some(), second.is_some());
+
+            map.add(make_prop(first, "Period", "30 ms", true));
+            assert_eq!(map.get_all("", "Period"), ["20 ms", "30 ms"]);
+        }
+        // Two properties, each with its own value.
+        let mut map = PropertyMap::new();
+        map.add(make_prop(None, "Period", "10 ms", false));
+        map.add(make_prop(Some("My_Set"), "Period", "20 ms", false));
+        assert_eq!(map.get("", "Period"), Some("10 ms"));
+        assert_eq!(map.get("Timing_Properties", "Period"), Some("10 ms"));
+        assert_eq!(map.get("My_Set", "Period"), Some("20 ms"));
     }
 
     #[test]
