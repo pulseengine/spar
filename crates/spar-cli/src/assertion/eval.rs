@@ -163,6 +163,14 @@ fn eval_count_compare(node: &SyntaxNode, ctx: &EvalContext) -> Result<Value, Eva
     Ok(Value::Bool(result))
 }
 
+/// Collect the argument of every `analysis('name')` in a parsed expression.
+pub(crate) fn analysis_names(root: &SyntaxNode) -> Vec<String> {
+    root.descendants()
+        .filter(|n| n.kind() == ExprSyntaxKind::CALL_EXPR && first_token_text(n) == "analysis")
+        .filter_map(|n| find_string_literal(&n).ok())
+        .collect()
+}
+
 /// Evaluate a source expression: `components` or `analysis('name')`.
 fn eval_source(node: &SyntaxNode, ctx: &EvalContext) -> Result<Value, EvalError> {
     match node.kind() {

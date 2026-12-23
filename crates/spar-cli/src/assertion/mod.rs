@@ -103,6 +103,11 @@ fn cached_parse(input: &str) -> ParseResult {
 
 // ── Public API ──────────────────────────────────────────────────────
 
+/// The names an assertion's `check` passes to `analysis('...')`.
+pub(crate) fn analysis_names(check: &str) -> Vec<String> {
+    eval::analysis_names(&cached_parse(check).syntax_node())
+}
+
 /// Evaluate a list of assertions against an instance model and diagnostics.
 pub(crate) fn evaluate_assertions(
     assertions: &[Assertion],

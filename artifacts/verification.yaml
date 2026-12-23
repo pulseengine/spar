@@ -5598,3 +5598,112 @@ artifacts:
         target: REQ-INSTANCE-LIMIT-001
       - type: verifies
         target: REQ-INSTANCE-LIMIT-001
+
+  - id: TEST-ARINC-ISOLATION-ORDER-001
+    type: feature
+    title: "Shared data is found for every order of the connection ends"
+    status: implemented
+    description: |-
+      Unit tests in crates/spar-analysis/src/arinc653/, 10 in isolation_order_tests.rs, 2 in unconnected_access_tests.rs and 2 in helper_tests.rs, all on parsed models:
+      - all 16 orders of four connections (thread, wrapper system, both users) give one Error on the shared data;
+      - a system with a process of each partition, whose two inner connections have different orders, gives one Error;
+      - data provided by another process, and data that the root requires, is one resource in every order, and the processes are named in the order of the connection;
+      - processes 1, 20, 21 and 40 systems deep, all connections in one order, give one Error;
+      - an access feature spelled in another case gives one Error;
+      - 40 levels with doubled connections, 2 to the power of 40 paths, end and give one Error;
+      - two partitions behind an access feature that nothing is connected to give one Error, one partition gives none, and its data is the data that others use directly;
+      - a connection to a whole array reaches every element, and an element of a connected array counts as connected;
+      - controls: two data components, each used by one partition, give no finding in any of 8 orders, nor behind two features of one system.
+      End to end through `spar analyze`, crates/spar-cli/tests/arinc_isolation_order.rs and arinc_unconnected_access.rs, 1 case each: the Error and exit code 1.
+      Without the change the two controls pass and the others fail; helper_tests.rs tests new functions.
+    release: v0.51.0
+    tags: [arinc653, analysis]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar-analysis --lib -- arinc653::isolation_order_tests
+        - run: cargo test -p spar-analysis --lib -- arinc653::unconnected_access_tests
+        - run: cargo test -p spar-analysis --lib -- arinc653::helper_tests
+        - run: cargo test -p spar --test arinc_isolation_order --test arinc_unconnected_access
+    links:
+      - type: satisfies
+        target: REQ-ARINC-ISOLATION-ORDER-001
+      - type: verifies
+        target: REQ-ARINC-ISOLATION-ORDER-001
+
+  - id: TEST-ARINC-WINDOW-PERIOD-001
+    type: feature
+    title: "Partition windows count per partition period, exactly"
+    status: implemented
+    description: |-
+      Unit tests in crates/spar-analysis/src/arinc653/window_utilization_tests.rs, 7 cases on parsed models with a 10 ms major frame:
+      - a period shorter than the frame, longer than it, and one that does not divide it (1/3 + 2/3 is 100.0 % and fits, 1 ps per frame more does not);
+      - 100.01 % is an Error, also with three periods whose common denominator does not fit 128 bits;
+      - three partitions with one period of about 10000 s stay exact: 100.0 % fits;
+      - no period, or a period of zero, counts once per frame, next to a partition with a period of its own;
+      - control: a period equal to the frame.
+      End to end through `spar analyze`, crates/spar-cli/tests/arinc_window_period.rs, 1 case: 160.0 % is an Error with exit code 1.
+      Without the change every case fails except the control.
+    release: v0.51.0
+    tags: [arinc653, analysis]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar-analysis --lib -- arinc653::window_utilization_tests
+        - run: cargo test -p spar --test arinc_window_period
+    links:
+      - type: satisfies
+        target: REQ-ARINC-WINDOW-PERIOD-001
+      - type: verifies
+        target: REQ-ARINC-WINDOW-PERIOD-001
+
+  - id: TEST-MODES-SMV-TRIGGERS-001
+    type: feature
+    title: "The exported transition relation follows the triggers"
+    status: implemented
+    description: |-
+      Unit tests in crates/spar-analysis/src/mode_reachability/smv_tests.rs, 7 cases, most of which evaluate the exported TRANS constraint for a mode and a set of present inputs:
+      - each mode stays without its trigger and changes with it;
+      - two possible transitions give exactly their two modes;
+      - any one of several triggers is enough, and names compare without case;
+      - a transition without a trigger may be taken and may wait;
+      - a transition to a mode that is not declared is left out and named in a comment;
+      - only reachable modes are claimed reachable;
+      - two machines whose names clash with each other, with reserved words and with the state variable have valid and distinct names.
+      End to end through `spar modes --format smv`, crates/spar-cli/tests/modes_smv_triggers.rs, 1 case: the whole export of a machine with two modes.
+      All fail without the change, the one about reachable modes on the form of the names and expressions only. NuSMV itself is not run.
+    release: v0.51.0
+    tags: [modes, analysis]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar-analysis --lib -- mode_reachability::smv_tests
+        - run: cargo test -p spar --test modes_smv_triggers
+    links:
+      - type: satisfies
+        target: REQ-MODES-SMV-TRIGGERS-001
+      - type: verifies
+        target: REQ-MODES-SMV-TRIGGERS-001
+
+  - id: TEST-VERIFY-UNKNOWN-NAMES-001
+    type: feature
+    title: spar verify refuses unknown analysis names and roots in text and JSON, and accepts every name that exists
+    status: proposed
+    description: |-
+      crates/spar-cli/tests/verify_unknown_names.rs, 9 cases through the spar binary:
+      - a misspelled analysis in a requirement, in an assertion, and several in one file: exit 1, empty stdout, the entry's id and the wrong name on stderr, no verdict;
+      - an unknown root: exit 1, empty stdout, the available implementations on stderr, nothing instantiated;
+      - controls: names that exist pass in text and JSON; each registered pass is accepted; the four ItemTree check names are accepted and each matches a diagnostic; the names in README.md, docs/ and the repo's own requirement files are accepted.
+      - a root that exists but is over the instance limit is reported as that, not as an unknown root.
+      Run on 2026-12-23 on main 2b32a28 without the change: the 4 cases with an unknown name fail, the 4 controls pass.
+    release: v0.51.0
+    tags: [cli, verify, assertions]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar --test verify_unknown_names
+    links:
+      - type: satisfies
+        target: REQ-VERIFY-UNKNOWN-NAMES-001
+      - type: verifies
+        target: REQ-VERIFY-UNKNOWN-NAMES-001

@@ -68,6 +68,12 @@ struct InstanceJsonOutput {
 /// so this path printed `null` (or a plausible empty model) and exited 0. A typo'd
 /// root was indistinguishable from an empty system.
 fn die_unresolvable_root(root: &str, db: &spar_hir::Database) -> ! {
+    report_unresolvable_root(root, db);
+    std::process::exit(2);
+}
+
+/// The message of [`die_unresolvable_root`], without its exit.
+fn report_unresolvable_root(root: &str, db: &spar_hir::Database) {
     eprintln!("error: cannot instantiate root '{root}'");
     eprintln!("       no component implementation with that qualified name was found");
     let mut candidates: Vec<String> = Vec::new();
@@ -88,7 +94,6 @@ fn die_unresolvable_root(root: &str, db: &spar_hir::Database) -> ! {
             eprintln!("         … and {} more", candidates.len() - 25);
         }
     }
-    std::process::exit(2);
 }
 
 /// Exit 1 if the model is over the limit: a part of it must not be analyzed.
@@ -2345,14 +2350,29 @@ fn cmd_verify(args: &[String]) {
         process::exit(0);
     }
 
+    // A name no analysis has matches no diagnostic, so it is an error.
+    verify::refuse_unknown_analyses(&req_file);
+
     // Parse root reference
     let (pkg_name, type_name, impl_name) = parse_root_ref(&root);
+
+    // The builder below fabricates an empty root for a name it cannot resolve,
+    // and every requirement passes on that, so look the name up first (#417).
+    // Only the name: the instance limit is the builder's to report. Exit 1: 2
+    // is a usage error only.
+    let sources = load_sources_or_exit("verify", files);
+    let hir_db = spar_hir::Database::from_aadl(&sources);
+    let root_impl = hir_db.find_classifier(&root);
+    if !matches!(root_impl, Some(spar_hir::Classifier::Implementation(_))) {
+        report_unresolvable_root(&root, &hir_db);
+        process::exit(1);
+    }
 
     // Parse all AADL files and build item trees
     let db = spar_hir_def::HirDefDatabase::default();
     let mut trees = Vec::new();
 
-    for (file_path, source) in load_sources_or_exit("verify", files) {
+    for (file_path, source) in sources {
         let sf = spar_base_db::SourceFile::new(&db, file_path, source);
         trees.push(spar_hir_def::file_item_tree(&db, sf));
     }
