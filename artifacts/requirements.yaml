@@ -8545,7 +8545,7 @@ artifacts:
   - id: REQ-MODE-TRIGGER-PATH-001
     type: requirement
     title: "A mode transition trigger written as subcomponent.port shall resolve to that subcomponent's outgoing port"
-    status: implemented
+    status: verified
     description: >
       Reported in #670 from pulseengine/zwinger#16. AS5506 §12 allows an out
       event port of a subcomponent as a mode transition trigger. The lowering
@@ -8561,6 +8561,12 @@ artifacts:
       spar-hir-def's mode_trigger_paths_stay_whole. Not covered: `self.event`
       and `processor.port` triggers. The "N/N modes reachable" line still counts
       dead transitions as edges (noted in #670).
+      VERIFIED 2026-12-03 on CI: Verification Gate 47065997667 on PR #697
+      (549d7a3, Cargo.toml 0.50.0) ran TEST-MODE-TRIGGER-PATH-001 [ OK ];
+      PR #675 (squash 7740df4): merge_group CI 45957989805, Verification Gate
+      45957989855, Lean Proofs 45957989767 all success. Verified by
+      TEST-MODE-TRIGGER-PATH-001.
+    release: v0.50.0
     tags: [modes, lowering, as5506]
     provenance:
       created-by: ai-assisted
@@ -8645,6 +8651,7 @@ artifacts:
       After a push to main the full spar-analysis check shall run unless nothing it depends on changed since the last full run that finished. It depends on the crate, the workspace crates it uses (read from cargo metadata), Cargo.lock, Cargo.toml, .cargo, ci.yml, tools/check_mutants_report.py and tools/mutants-scope. A moved file shall count under its old and its new path. If nothing changed, the job shall repeat the last result, red or green, and name its commit and run. Any failed or unexpected lookup shall lead to a full run. A run that broke off shall not count as a result. The check shall run every Wednesday and on workflow_dispatch, whatever changed.
       In the merge queue, the mutants of spar-analysis on the changed lines shall also be tested with the command main uses (`-- --lib`), with zero survivors. Without this, #753 passed the queue and turned main red with 293 survivors, because tests in another crate killed its mutants there.
       Known limits: the queue pass sees changed lines only, so a weakened test still shows up on main first. A file outside the listed paths that a unit test or build script began to read would be noticed only by the weekly run. No unit test of these crates did so on 2026-12-18 (text search).
+    release: v0.51.0
     tags: [ci, mutation, infrastructure]
     provenance:
       created-by: ai-assisted
