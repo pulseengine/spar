@@ -1,0 +1,4 @@
+# The image each target is built in with `cross`, fixed by checksum. Without an
+# entry cross takes the newest `:main`.
+[target.aarch64-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu@sha256:d0462a6ff71c2a5a37c3daad9acd3b659d2aa1fa7a33cff0c8eb96fe91f7c423"

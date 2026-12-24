@@ -36,7 +36,7 @@ runs:
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
-      run: cargo zigbuild --release --target "$TARGET" -p spar
+      run: cargo zigbuild --locked --release --target "$TARGET" -p spar
 
     # The point of a musl asset is that it carries no glibc floor, so a
     # dynamically linked result is a failure, not a variant. `file` names an

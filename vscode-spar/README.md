@@ -51,7 +51,7 @@ Interactive HTML diagram that updates on every save:
 
 ## Requirements
 
-- **spar CLI** — download from [releases](https://github.com/pulseengine/spar/releases/latest) (Linux, macOS, Windows)
+- **spar CLI** — download from [releases](https://github.com/pulseengine/spar/releases/latest) (Linux and macOS; v0.51.0 is the last release for Windows)
 - VS Code 1.100+
 
 ## Links

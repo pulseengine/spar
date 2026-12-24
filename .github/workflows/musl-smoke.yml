@@ -5,7 +5,9 @@ name: musl smoke
 # action the release matrix uses (.github/actions/musl-build) on pull
 # requests that could break it: a dependency change (a new -sys crate), the
 # action itself, or the release workflow. Advisory, not a required check.
-# REQ-RELEASE-MUSL-001, #447.
+# REQ-RELEASE-MUSL-001, #447. The jobs below do the same for the cross build,
+# the npm tools and the publishing script of release.yml
+# (REQ-RELEASE-FORM-001). None of them has a secret or uploads anything.
 
 on:
   pull_request:
@@ -15,6 +17,10 @@ on:
       - .github/actions/musl-build/**
       - .github/workflows/musl-smoke.yml
       - .github/workflows/release.yml
+      - Cross.toml
+      - tools/ci/*release-form.sh
+      - tools/release-npm/**
+      - vscode-spar/package*.json
   workflow_dispatch:
 
 concurrency:
@@ -51,3 +57,79 @@ jobs:
       - uses: ./.github/actions/musl-build
         with:
           target: ${{ matrix.target }}
+
+  release-form:
+    name: release form self-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/ci/test-release-form.sh
+
+  cross:
+    name: cross aarch64-unknown-linux-gnu, pinned
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TARGET: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-unknown-linux-gnu
+      - name: Install cross (release.yml's command)
+        run: cargo install cross --locked --git https://github.com/cross-rs/cross --rev 17db83221de3a263e30ffadd82f8f87ba80fd25b
+      - name: One changed digit in the image's checksum stops the build
+        run: |
+          set -euo pipefail
+          sed 's/@sha256:d/@sha256:e/' Cross.toml > "$RUNNER_TEMP/changed.toml"
+          if cmp -s Cross.toml "$RUNNER_TEMP/changed.toml"; then
+            echo "::error::the checksum was not changed, so this step would show nothing"; exit 1
+          fi
+          if CROSS_CONFIG="$RUNNER_TEMP/changed.toml" cross build --locked --release --target "$TARGET" -p spar > red.log 2>&1; then
+            echo "::error::cross built with an image that does not exist"; exit 1
+          fi
+          cat red.log
+          grep -qE 'manifest unknown|not found' red.log
+      - name: Build (release.yml's command)
+        run: cross build --locked --release --target "$TARGET" -p spar
+      - name: The build used the image of Cross.toml, and no other
+        run: |
+          set -euo pipefail
+          want="$(sed -nE 's/^image = "(.+)"$/\1/p' Cross.toml)"
+          got="$(docker images --digests --format '{{.Repository}}@{{.Digest}}' 'ghcr.io/cross-rs/*')"
+          echo "Cross.toml: $want"; echo "docker:     $got"
+          [ "$got" = "$want" ]
+          file "target/${TARGET}/release/spar" | grep -F 'ARM aarch64'
+
+  npm-tools:
+    name: jco and vsce from the lock file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-wasip2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      - name: Install both tools (release.yml's command)
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/release-npm
+      - name: Transpile spar-wasm
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target wasm32-wasip2 -p spar-wasm
+          mkdir -p vscode-spar/assets/wasm
+          tools/release-npm/node_modules/.bin/jco transpile --instantiation async \
+            target/wasm32-wasip2/release/spar_wasm.wasm -o vscode-spar/assets/wasm/
+          test -s vscode-spar/assets/wasm/spar_wasm.js
+      - name: Package the extension
+        working-directory: vscode-spar
+        run: |
+          set -euo pipefail
+          npm ci && npm run compile
+          ../tools/release-npm/node_modules/.bin/vsce package --target linux-x64 --no-dependencies
+          ls -la ./*.vsix

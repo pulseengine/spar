@@ -12,10 +12,9 @@ on:
     tags:
       - "v*"
 
+# Only create-release writes; it raises its own permissions.
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,6 +29,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 20
+      - name: The version tag names this commit and is not published yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/ci/release-form.sh tag
       - name: Check tag matches Cargo.toml and package.json
         run: |
           TAG_VERSION="${GITHUB_REF#refs/tags/v}"
@@ -84,10 +87,8 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
-            archive: tar.gz
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04
-            archive: tar.gz
             cross: true
           # Statically linked Linux builds beside the glibc ones (#447,
           # REQ-RELEASE-MUSL-001). The gnu x86_64 asset carries a GLIBC_2.39
@@ -97,18 +98,12 @@ jobs:
           # itself is .github/actions/musl-build, shared with musl-smoke.yml.
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
-            archive: tar.gz
             zigbuild: true
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-            archive: tar.gz
             zigbuild: true
           - target: aarch64-apple-darwin
             os: macos-latest
-            archive: tar.gz
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            archive: zip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -123,15 +118,22 @@ jobs:
 
       - name: Install cross
         if: matrix.cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+        run: cargo install cross --locked --git https://github.com/cross-rs/cross --rev 17db83221de3a263e30ffadd82f8f87ba80fd25b
 
       - name: Build (native)
         if: ${{ !matrix.cross && !matrix.zigbuild }}
-        run: cargo build --release --target ${{ matrix.target }} -p spar
+        run: cargo build --locked --release --target ${{ matrix.target }} -p spar
 
       - name: Build (cross)
         if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }} -p spar
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          # Without an entry in Cross.toml cross takes whatever `:main` is today.
+          grep -A1 -F "[target.${TARGET}]" Cross.toml | grep -qE '^image = ".+@sha256:[0-9a-f]{64}"$' \
+            || { echo "::error::Cross.toml fixes no image for ${TARGET}"; exit 1; }
+          cross build --locked --release --target "$TARGET" -p spar
 
       - name: Build (musl, static)
         if: matrix.zigbuild
@@ -150,9 +152,7 @@ jobs:
       # The guard keys on ARCHITECTURE MATCH, not on the `cross` flag. Those
       # are different questions: aarch64-unknown-linux-gnu is cross-built on an
       # x86_64 runner, and a target built natively for another arch would not
-      # be marked cross at all. Runs on Windows too (`shell: bash`), because
-      # x86_64-pc-windows-msvc is a published host and skipping it would ship
-      # the one binary nobody checked.
+      # be marked cross at all.
       #
       # A skip is ANNOUNCED, never silent: a check that passes by not running
       # is the failure this step exists to prevent.
@@ -192,8 +192,7 @@ jobs:
           fi
 
           BIN="target/${TARGET}/release/spar"
-          [ -x "$BIN" ] || BIN="target/${TARGET}/release/spar.exe"
-          [ -x "$BIN" ] || { echo "::error::no executable at target/${TARGET}/release/spar[.exe]"; exit 1; }
+          [ -x "$BIN" ] || { echo "::error::no executable at $BIN"; exit 1; }
 
           got="$("$BIN" --version)"
           want="spar ${TAG#v}"
@@ -216,14 +215,12 @@ jobs:
           fi
           echo "  unknown command exits 2 as required"
 
-      - name: Strip binary (Unix)
-        if: runner.os != 'Windows'
+      - name: Strip binary
         env:
           TARGET: ${{ matrix.target }}
         run: strip "target/${TARGET}/release/spar" 2>/dev/null || true
 
       - name: Package (tar.gz)
-        if: matrix.archive == 'tar.gz'
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -232,19 +229,6 @@ jobs:
           mkdir -p staging
           cp "target/${TARGET}/release/spar" staging/
           tar -czf "$ARCHIVE" -C staging .
-          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
-
-      - name: Package (zip)
-        if: matrix.archive == 'zip'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          VERSION="${GITHUB_REF#refs/tags/}"
-          ARCHIVE="spar-${VERSION}-${TARGET}.zip"
-          mkdir -p staging
-          cp "target/${TARGET}/release/spar.exe" staging/
-          cd staging && 7z a "../$ARCHIVE" . && cd ..
           echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -330,20 +314,20 @@ jobs:
       - name: Run tests with JUnit XML
         run: |
           mkdir -p test-evidence/test-results
-          cargo nextest run --workspace --profile ci
+          cargo nextest run --locked --workspace --profile ci
           cp target/nextest/ci/junit.xml test-evidence/test-results/junit.xml
 
       - name: Generate coverage
         run: |
           mkdir -p test-evidence/coverage
-          cargo llvm-cov --workspace --lcov --output-path test-evidence/coverage/lcov.info
+          cargo llvm-cov --locked --workspace --lcov --output-path test-evidence/coverage/lcov.info
           cargo llvm-cov report > test-evidence/coverage/summary.txt
 
       - name: Run spar analyze on test models
         run: |
           mkdir -p test-evidence/validation
           set +e
-          cargo run --release -- analyze --root Analysis_Pkg::Full_System.Impl \
+          cargo run --locked --release -- analyze --root Analysis_Pkg::Full_System.Impl \
             test-data/analysis_test.aadl > test-evidence/validation/analyze-output.txt 2>&1
           rc=$?
           set -e
@@ -401,14 +385,15 @@ jobs:
           node-version: 20
 
       - name: Build spar-wasm (wasm32-wasip2)
-        run: cargo build --release --target wasm32-wasip2 -p spar-wasm
+        run: cargo build --locked --release --target wasm32-wasip2 -p spar-wasm
 
       - name: Transpile to browser bundle (jco)
         run: |
           set -euo pipefail
           mkdir -p dist/wasm
-          # Pinned jco version for a deterministic, supply-chain-stable bundle.
-          npx --yes @bytecodealliance/jco@1.4.0 transpile \
+          # jco and its dependencies come from the lock file, by checksum.
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/release-npm
+          tools/release-npm/node_modules/.bin/jco transpile \
             --instantiation async \
             target/wasm32-wasip2/release/spar_wasm.wasm \
             -o dist/wasm/
@@ -442,16 +427,10 @@ jobs:
         include:
           - target: darwin-arm64
             rust-target: aarch64-apple-darwin
-            binary: spar
           - target: linux-x64
             rust-target: x86_64-unknown-linux-gnu
-            binary: spar
           - target: linux-arm64
             rust-target: aarch64-unknown-linux-gnu
-            binary: spar
-          - target: win32-x64
-            rust-target: x86_64-pc-windows-msvc
-            binary: spar.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -465,14 +444,9 @@ jobs:
       - name: Extract and place binary
         run: |
           mkdir -p vscode-spar/bin
-          cd binary-artifact
-          if ls *.tar.gz 1>/dev/null 2>&1; then
-            tar -xzf *.tar.gz
-          elif ls *.zip 1>/dev/null 2>&1; then
-            unzip *.zip
-          fi
-          cp ${{ matrix.binary }} ../vscode-spar/bin/${{ matrix.binary }}
-          chmod +x ../vscode-spar/bin/${{ matrix.binary }} 2>/dev/null || true
+          tar -xzf binary-artifact/*.tar.gz -C binary-artifact
+          cp binary-artifact/spar vscode-spar/bin/spar
+          chmod +x vscode-spar/bin/spar
       # The extension's renderer loads assets/wasm/spar_wasm.js. The bundle
       # is no longer committed; this release's own jco bundle goes in.
       - name: Download the spar-wasm browser bundle
@@ -489,10 +463,12 @@ jobs:
           ls vscode-spar/assets/wasm/spar_wasm.core*.wasm
       - name: Install and compile extension
         working-directory: vscode-spar
-        run: npm install && npm run compile
+        run: npm ci && npm run compile
+      - name: Install vsce from the lock file
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/release-npm
       - name: Package platform VSIX
         working-directory: vscode-spar
-        run: npx @vscode/vsce package --target ${{ matrix.target }} --no-dependencies
+        run: ../tools/release-npm/node_modules/.bin/vsce package --target ${{ matrix.target }} --no-dependencies
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # An empty upload must not be silent: the release job gathers
@@ -507,6 +483,10 @@ jobs:
     needs: [build-vsix, create-release]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release-npm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vsix-*
@@ -515,13 +495,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 20
+      # Its own step, so that nothing it runs can see the token.
+      - name: Install vsce from the lock file
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/release-npm
       - name: Publish to VS Code Marketplace
         run: |
-          if [ -n "$VSCE_PAT" ]; then
-            npx @vscode/vsce publish --packagePath vsix/*.vsix
-          else
-            echo "VSCE_PAT not set, skipping marketplace publish"
-          fi
+          [ -n "$VSCE_PAT" ] || { echo "::error::VSCE_PAT is not set. Nothing was published to the marketplace; the GitHub release is not affected."; exit 1; }
+          # A package that is already there is skipped, so this job can be run again.
+          tools/release-npm/node_modules/.bin/vsce publish --skip-duplicate --packagePath vsix/*.vsix
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
 
@@ -567,7 +548,7 @@ jobs:
           name: sbom
           path: sbom-out/spar.cdx.json
 
-  # ── #422 for the binaries their build runner cannot execute ───────────
+  # ── #422 for each Linux program, from the archive that is published ───
   # aarch64-unknown-linux-gnu is cross-built on an x86_64 runner, so the
   # build job's #422 step cannot run it. In v0.49.0 (run 42948305706) it
   # shipped with a skip notice instead of a version check. This job unpacks
@@ -576,7 +557,8 @@ jobs:
   # other target checked here under Rosetta 2, is no longer built: Intel
   # macOS builds stopped fleet-wide on 2026-11-20.)
   # create-release needs this job, so a check that cannot run blocks the
-  # release instead of passing by not running.
+  # release instead of passing by not running. The other three Linux archives
+  # are started here too: the build job runs its program before packing.
   verify-cross-arch-binaries:
     name: Assert ${{ matrix.target }} reports the tag (#422, cross-arch)
     needs: [build-binaries]
@@ -587,6 +569,12 @@ jobs:
         include:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
     steps:
       - name: Download the shipped archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -632,7 +620,7 @@ jobs:
   # reference; see pulseengine/synth/.github/workflows/release.yml).
   # Per-tag invariant set of assets:
   #
-  #   spar-vX.Y.Z-<triple>.{tar.gz|zip}    one per build target
+  #   spar-vX.Y.Z-<triple>.tar.gz          one per build target
   #   spar-X.Y.Z.cdx.json                  CycloneDX SBOM (toolchain)
   #   SHA256SUMS.txt                       single sums file (no per-file sidecars)
   #   SHA256SUMS.txt.sig                   detached cosign signature
@@ -646,10 +634,9 @@ jobs:
     name: Create GitHub Release
     needs: [tag-point, build-binaries, verify-cross-arch-binaries, build-compliance, build-test-evidence, build-vsix, build-sbom, build-wasm]
     runs-on: ubuntu-24.04
-    # Restated at job-level: actions/attest-build-provenance + cosign
+    # `contents: write` publishes the release; actions/attest-build-provenance + cosign
     # keyless OIDC need both `id-token: write` and `attestations: write`.
-    # Workflow-level permissions grant the same trio — restated here to
-    # keep the job locally self-explanatory.
+    # The workflow level grants reading only, so all three stand here.
     permissions:
       contents: write
       id-token: write
@@ -668,45 +655,29 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          # tar.gz / zip / vsix flow through unchanged.
-          #
-          # `find ... -exec cp` exits 0 when it matches NOTHING. With every
-          # upstream upload-artifact left at the default `if-no-files-found:
-          # warn`, an empty or partial `artifacts/` therefore produced an empty
-          # `release-assets/` in silence — and the checksum, attest, cosign and
-          # `gh release create` steps below all succeed over nothing, publishing
-          # a SIGNED, ATTESTED release containing no binaries (#402).
-          #
-          # Count what was gathered and fail on a shortfall, which is the shape
-          # the SBOM block immediately below already uses. The floor is derived,
-          # not guessed: build-binaries has 7 matrix targets and build-vsix has
-          # 5, so a complete release carries at least 12 of these three
-          # extensions before the wasm/compliance/evidence bundles are counted.
-          # If a target is added to either matrix, raise this with it.
-          MIN_RELEASE_ASSETS=12
-          find artifacts -type f \
-            \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.vsix" \) \
-            -exec cp {} release-assets/ \;
-          N_ASSETS="$(find release-assets -type f | wc -l | tr -d ' ')"
-          echo "release assets gathered: ${N_ASSETS} (floor ${MIN_RELEASE_ASSETS})"
-          if [ "$N_ASSETS" -lt "$MIN_RELEASE_ASSETS" ]; then
-            echo "::error::only ${N_ASSETS} release asset(s) gathered, expected at least ${MIN_RELEASE_ASSETS}. Refusing to sign and publish a short release. Downloaded artifacts/ contained:"
-            find artifacts -type f | head -40
-            exit 1
-          fi
-          # A count cannot tell WHICH asset is missing, so the musl archives
-          # are named (#447): a release without them is a failed release.
-          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            a="release-assets/spar-${GH_REF#refs/tags/}-${t}.tar.gz"
-            if [ ! -f "$a" ]; then
-              echo "::error::missing ${a}; refusing to publish without the musl builds (#447)."
-              exit 1
-            fi
-          done
-          # Version-stamp the SBOM per the release-asset naming
-          # standard: <tool>-X.Y.Z.cdx.json (bare version, no `v`).
           VERSION="${GH_REF#refs/tags/}"
           BARE="${VERSION#v}"
+          find artifacts -type f \( -name "*.tar.gz" -o -name "*.vsix" \) -exec cp {} release-assets/ \;
+          # `find ... -exec cp` exits 0 when it matches nothing, and a count
+          # cannot tell which file is missing (#402, #447). So each file is
+          # named: one too few or one too many stops the release. Change this
+          # list together with the matrices of build-binaries and build-vsix.
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+                   x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+            echo "spar-${VERSION}-${t}.tar.gz"
+          done > expected.txt
+          for t in darwin-arm64 linux-x64 linux-arm64; do
+            echo "spar-aadl-${t}-${BARE}.vsix"
+          done >> expected.txt
+          for n in "spar-${VERSION}-compliance-report" "spar-${VERSION}-test-evidence" "spar-wasm-browser-${VERSION}"; do
+            echo "${n}.tar.gz"
+          done >> expected.txt
+          if ! diff <(LC_ALL=C sort expected.txt) <(find release-assets -type f -printf '%f\n' | LC_ALL=C sort); then
+            echo "::error::the built files (>) are not the expected ones (<); nothing is signed or published."
+            exit 1
+          fi
+          # Version-stamp the SBOM per the release-asset naming
+          # standard: <tool>-X.Y.Z.cdx.json (bare version, no `v`).
           SBOM_SRC="$(find artifacts -type f -name '*.cdx.json' | head -1)"
           if [ -n "$SBOM_SRC" ]; then
             cp "$SBOM_SRC" "release-assets/spar-${BARE}.cdx.json"
@@ -716,10 +687,25 @@ jobs:
           fi
           ls -la release-assets/
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: 'v2.4.1'
+
+      - name: Capture build environment
+        run: |
+          set -euo pipefail
+          {
+            echo "rustc: $(rustc --version)"
+            echo "cargo: $(cargo --version)"
+            echo "cosign: $(cosign version 2>&1 | head -1)"
+            echo "runner: $(uname -srm)"
+          } > release-assets/build-env.txt
+          cat release-assets/build-env.txt
+
       # Generate SHA256SUMS *before* attest/sign so its content is
-      # stable and the cosign signature pins it. All non-signature
-      # assets get checksummed (SLSA attestation jsonl, .sig/.pem/.bundle
-      # are added after this step and are not in the sums file).
+      # stable and the cosign signature pins it. It names every file but
+      # itself and its own signature files, which come after this step.
       - name: Generate SHA256 checksums
         run: |
           set -euo pipefail
@@ -734,14 +720,11 @@ jobs:
       # and records it in the Rekor transparency log. Consumers verify
       # with `gh attestation verify <file> --repo pulseengine/spar`.
       # GitHub-native attestation (not the standalone SLSA generator)
-      # keeps the workflow self-contained. spar ships both .tar.gz
-      # (Unix) and .zip (Windows), so both globs are attested.
+      # keeps the workflow self-contained.
       - name: Generate SLSA build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            release-assets/*.tar.gz
-            release-assets/*.zip
+          subject-path: release-assets/*.tar.gz
 
       # ── Sigstore keyless signing (cosign) ──────────────────────────────
       # Signs SHA256SUMS.txt so a consumer can verify the checksum file
@@ -758,11 +741,6 @@ jobs:
       #       'https://token.actions.githubusercontent.com' \
       #     --bundle SHA256SUMS.txt.cosign.bundle \
       #     SHA256SUMS.txt
-      - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-        with:
-          cosign-release: 'v2.4.1'
-
       - name: Sign SHA256SUMS with cosign (keyless OIDC)
         run: |
           set -euo pipefail
@@ -776,34 +754,10 @@ jobs:
           echo "::notice::SHA256SUMS signed via Sigstore keyless flow."
           ls -la ./*
 
-      - name: Capture build environment
-        run: |
-          set -euo pipefail
-          {
-            echo "rustc: $(rustc --version)"
-            echo "cargo: $(cargo --version)"
-            echo "cosign: $(cosign version 2>&1 | head -1)"
-            echo "runner: $(uname -srm)"
-          } > release-assets/build-env.txt
-          cat release-assets/build-env.txt
-
-      - name: Create or update GitHub Release
+      # A draft first, compared with the folder by name and checksum, then
+      # public. A published release is never changed. The Marketplace job
+      # starts only after this one.
+      - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          VERSION="$GH_REF_NAME"
-          # Idempotent: re-running the workflow for an existing release
-          # uploads/overwrites assets rather than failing. --clobber lets
-          # a re-run replace assets a previous partial run left behind.
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            echo "::notice::Release $VERSION exists; uploading assets"
-            gh release upload "$VERSION" --clobber release-assets/*
-          else
-            echo "::notice::Creating Release $VERSION with assets"
-            gh release create "$VERSION" \
-              --title "spar $VERSION" \
-              --generate-notes \
-              release-assets/*
-          fi
+        run: tools/ci/release-form.sh publish release-assets
