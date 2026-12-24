@@ -1205,6 +1205,9 @@ mod tests {
             ("timing_properties", "PERIOD"),
             ("Memory_Properties", "Base_Address"),
             ("Deployment_Properties", "Actual_Memory_Binding"),
+            // Two predeclared sets have it in spar's tables.
+            ("Memory_Properties", "Runtime_Protection"),
+            ("Thread_Properties", "Runtime_Protection"),
             // Not in spar's tables.
             ("Memory_Properties", "Not_Listed"),
             ("ARINC653", "Module_Major_Frame"),
