@@ -2664,7 +2664,7 @@ artifacts:
     title: Release-asset flow follows the pulseengine standard (synth reference)
     description: >
       `.github/workflows/release.yml` shall produce a fixed asset set per
-      tag — `spar-vX.Y.Z-<triple>.{tar.gz,zip}`, `spar-X.Y.Z.cdx.json`,
+      tag — `spar-vX.Y.Z-<triple>.tar.gz`, `spar-X.Y.Z.cdx.json`,
       `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`, `SHA256SUMS.txt.pem`,
       `SHA256SUMS.txt.cosign.bundle`, `build-env.txt` — and run, in
       order: archive build, CycloneDX SBOM (via
@@ -2673,8 +2673,8 @@ artifacts:
       `actions/attest-build-provenance@v2` over the binary archives (SLSA
       v1 provenance, GitHub-native), `sigstore/cosign-installer@v3` at
       cosign v2.4.1, `cosign sign-blob --yes` over `SHA256SUMS.txt`
-      (keyless OIDC), `build-env.txt`, then upload everything to the
-      GitHub release.  Required workflow permissions:
+      (keyless OIDC), then upload everything to the GitHub release.
+      `build-env.txt` is written before the checksums, so they cover it.  Required workflow permissions:
       `contents: write`, `id-token: write`, `attestations: write`.
       Mirrors the synth reference
       (pulseengine/synth/.github/workflows/release.yml) so consumers can
@@ -2683,6 +2683,23 @@ artifacts:
       silently swallowed failures.
     status: implemented
     tags: [release, supply-chain, cosign, slsa, sbom, v0110]
+
+  - id: REQ-RELEASE-FORM-001
+    type: requirement
+    title: A release shall come from an existing version tag only, and a published release shall never be changed
+    status: implemented
+    description: |-
+      release.yml shall run for a tag of the form vX.Y.Z that names the commit it builds and has no published release. The tag is compared with the commit at the start, before the upload and right before publishing. The page text comes from docs/release-notes.md, whose first line names the version; without it the release stops. Everything is built first and goes into a draft. SHA256SUMS.txt names every file but itself and its own signature files. The draft is compared with the built files in both directions, by name and checksum, and is made public only if they are equal. A run that breaks off leaves at most a draft, and the next run replaces it as a whole; a draft that a person wrote stops the run. The upload to the VS Code Marketplace starts only after the release is public.
+      The files of a release are named one by one, so that a missing and an extra one both stop it.
+      Rust programs are built from Cargo.lock. `cross` is fixed to a commit and its image to a checksum in Cross.toml. jco and vsce come from tools/release-npm/package-lock.json. Only the publishing job may write to the repository.
+      Windows is no longer built; v0.51.0 is the last release with Windows files.
+      NOT COVERED: the versions of cargo-nextest, cargo-llvm-cov and cargo-cyclonedx, which make the evidence and the SBOM; the content of the image.
+    release: v0.51.2
+    tags: [release, supply-chain]
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-24T21:50:00Z
 
   - id: REQ-PLUGFEST-001
     type: requirement

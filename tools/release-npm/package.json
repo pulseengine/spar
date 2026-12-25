@@ -1,0 +1,9 @@
+{
+  "name": "spar-release-tools",
+  "description": "The npm programs release.yml runs. The lock file fixes each package by checksum.",
+  "private": true,
+  "dependencies": {
+    "@bytecodealliance/jco": "1.4.0",
+    "@vscode/vsce": "3.9.2"
+  }
+}
