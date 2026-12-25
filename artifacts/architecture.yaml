@@ -13,6 +13,13 @@ artifacts:
       and arena allocation (la-arena). Crates: parser, syntax, annex,
       base-db, hir-def, hir, analysis, transform, cli, wasm, render,
       solver, sysml2, verify-macros, verify, codegen.
+    links:
+      - type: satisfies
+        target: REQ-PARSE-001
+      - type: satisfies
+        target: REQ-MODEL-001
+      - type: satisfies
+        target: REQ-INST-001
 
   # ── Crate Components ──────────────────────────────────────────────────
 

@@ -5713,3 +5713,23 @@ artifacts:
         target: REQ-VERIFY-UNKNOWN-NAMES-001
       - type: verifies
         target: REQ-VERIFY-UNKNOWN-NAMES-001
+
+  - id: TEST-AADL-PROPERTY-ONE-NAME-001
+    type: feature
+    title: A later value of a property counts with and without the property set
+    status: implemented
+    description: |-
+      crates/spar-cli/tests/property_one_name.rs, through the spar binary: an execution time and a memory address, stated twice, with and without the set in all four combinations. The execution time is overridden in an extension, on a subcomponent and by `applies to`; each must give the overload and the missed deadline, and the model without the later value must pass. The address must be the later one in the linker output. Unit tests cover the entry itself, `+=>`, and names that must stay apart.
+    release: v0.51.1
+    tags: [aadl, properties]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar --test property_one_name
+        - run: cargo test -p spar-hir-def --lib a_property_is_one_with_and_without_its_set
+        - run: cargo test -p spar-hir-def --lib which_properties_need_no_set
+    links:
+      - type: satisfies
+        target: REQ-AADL-PROPERTY-ONE-NAME-001
+      - type: verifies
+        target: REQ-AADL-PROPERTY-ONE-NAME-001
