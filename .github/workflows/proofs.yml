@@ -94,14 +94,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Cache the Lake build outputs (Mathlib + transitive deps + our proofs).
-      # Warm runs reuse this and only recompile changed in-tree modules.
-      # Cold runs fall through to the Mathlib precompiled cache fetched by
-      # lean-action's `use-mathlib-cache: true` below — that pulls
-      # ~2 GB of `.olean` files from Mathlib's cloud cache instead of
-      # rebuilding them from source (30+ min compile vs ~5 min download).
-      - name: Cache Lake build (.lake)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The Lake build outputs (Mathlib, its dependencies, our proofs) and the
+      # toolchain, 3.2 GB. GitHub lets a branch read its own caches and those of
+      # main, and holds 10 GB in all. So ONE copy, saved on main only, further
+      # down; every other run just reads it.
+      - name: Read the Lake build from the cache
+        id: lake_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             proofs/.lake
@@ -110,24 +109,46 @@ jobs:
           restore-keys: |
             lake-${{ runner.os }}-
 
-      # leanprover/lean-action reads `proofs/lean-toolchain` and installs the
-      # matching toolchain via elan, runs `lake exe cache get` to pull
-      # precompiled Mathlib `.olean`s from the cloud cache, then runs
-      # `lake build`. The action surfaces Lean errors and `sorry` warnings
-      # in the log, but does NOT fail the job on `sorry` warnings without
-      # explicit `warningAsError` configuration. The grep gate below is
+      - name: Install the Lean toolchain
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        with:
+          lake-package-directory: proofs
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+
+      # Not left to lean-action: it tries once. Without the prebuilt files the
+      # build compiles Mathlib from source and runs into the time limit.
+      - name: Mathlib fetch self-test
+        run: ../tools/ci/get-mathlib.sh --self-test
+      - name: Fetch Mathlib's prebuilt files
+        if: steps.lake_cache.outputs.cache-hit != 'true'
+        env:
+          # The server lean-action uses; without it the client takes its own default.
+          MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+        run: ../tools/ci/get-mathlib.sh
+
+      # The action runs `lake build` and surfaces Lean errors and `sorry`
+      # warnings in the log, but does NOT fail the job on `sorry` warnings
+      # without explicit `warningAsError` configuration. The grep gate below is
       # the actual fail-on-sorry enforcement (see #wave3-tier-a-1 audit).
       - name: Build proofs (lake build)
         id: lake_build
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         with:
           lake-package-directory: proofs
-          # Pull Mathlib's precompiled .olean files instead of rebuilding
-          # from source. Without this, the cold-cache build hits the 1h
-          # GH Actions timeout at ~98% Mathlib (saw this on the first run
-          # of #151 — module 2796/2845 cancelled by timeout).
-          use-mathlib-cache: true
+          use-mathlib-cache: false
+          use-github-cache: false
           build-args: ""
+
+      - name: Save the Lake build for every branch
+        if: github.ref == 'refs/heads/main' && steps.lake_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            proofs/.lake
+            ~/.elan
+          key: ${{ steps.lake_cache.outputs.cache-primary-key }}
 
       # Text "fail on sorry" ratchet.
       #
@@ -386,6 +407,8 @@ jobs:
         with:
           toolchain: nightly-2026-08-26
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Generated proofs build against proofs/ (lake build)
         working-directory: ${{ github.workspace }}
         run: |

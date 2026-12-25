@@ -8183,6 +8183,20 @@ artifacts:
       timestamp: 2026-11-11T13:29:20Z
     release: v0.50.0
 
+  - id: REQ-CI-LEAN-CACHE-001
+    type: requirement
+    title: The Lean build shall be cached once, where every branch can read it, and a broken download shall be tried again
+    status: implemented
+    description: |-
+      GitHub lets a branch read its own caches and those of main, and holds 10 GB per repository. The Lean job reads the copy of its build on every branch and saves it on main only, one copy instead of two. When there is no copy, it fetches Mathlib's prebuilt files, up to three times with a pause. If the third try fails, the job is red with its own message, before a build from source starts.
+      NOT CLAIMED: the caches of the Rust jobs; that the copy is still there when it is needed.
+    release: v0.51.2
+    tags: [ci, lean]
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-25T04:20:00Z
+
   - id: REQ-PROOF-OLEAN-RECHECK-001
     type: requirement
     title: The required Lean job shall replay every Proofs declaration from the built .olean files through the kernel with a pinned lean4checker
