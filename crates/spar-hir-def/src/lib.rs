@@ -27,6 +27,7 @@ pub mod overlay;
 pub mod properties;
 pub mod property_arith;
 pub mod property_check;
+mod property_constants;
 pub mod property_eval;
 pub mod property_value;
 pub mod prototype;
@@ -3765,8 +3766,8 @@ end MyProps;
                 "1 ms .. 2 ms",
                 range(int(1, Some("ms")), int(2, Some("ms"))),
             ),
-            // A signed constant (OSATE SignedConstant) lowers as before.
-            ("-My_Set::Base", E::Enum(Name::new("My_Set::Base"))),
+            // A signed constant (OSATE SignedConstant) keeps its sign.
+            ("-My_Set::Base", E::Enum(Name::new("-My_Set::Base"))),
             ("My_Set::Base", E::Enum(Name::new("My_Set::Base"))),
         ] {
             let got = lower_value(src);

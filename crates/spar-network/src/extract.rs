@@ -172,7 +172,8 @@ fn time_unit_factor(unit: &str) -> Option<u64> {
         .map(|(_, f)| *f)
 }
 
-const DATA_RATE_UNITS_BPS: &[(&str, u64)] = &[
+/// The units of a data rate, with their factors to bits per second.
+pub const DATA_RATE_UNITS_BPS: &[(&str, u64)] = &[
     ("bitsps", 1),
     ("Bytesps", 8),
     ("KBytesps", 8 * 1024),

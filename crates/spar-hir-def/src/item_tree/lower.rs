@@ -2338,8 +2338,8 @@ fn lower_named_value(node: &SyntaxNode) -> Option<PropertyExpr> {
 /// Apply a sign to a property expression (negate integers/reals).
 ///
 /// A signed constant (`-Some_Constant`, OSATE's `SignedConstant`) is legal
-/// AADL and lowers to its `Enum` name as it always has: constant values are
-/// not resolved, so there is no number to negate.
+/// AADL and lowers to its `Enum` name with the sign, `-` first: instantiation
+/// negates the constant's value when it puts it there.
 fn apply_sign(expr: PropertyExpr, negative: bool) -> PropertyExpr {
     if !negative {
         return expr;
@@ -2353,6 +2353,7 @@ fn apply_sign(expr: PropertyExpr, negative: bool) -> PropertyExpr {
                 PropertyExpr::Real(format!("-{}", val), unit)
             }
         }
+        PropertyExpr::Enum(name) => PropertyExpr::Enum(Name::new(&format!("-{name}"))),
         other => other,
     }
 }
@@ -2689,7 +2690,7 @@ fn parse_classifier_ref_node(node: &SyntaxNode) -> Option<ClassifierRef> {
 /// - Enumeration / named values (bare identifiers)
 ///
 /// Returns `None` only when the input is empty or entirely whitespace.
-pub(crate) fn parse_property_value_from_text(text: &str) -> Option<PropertyExpr> {
+pub fn parse_property_value_from_text(text: &str) -> Option<PropertyExpr> {
     let text = text.trim();
     if text.is_empty() {
         return None;

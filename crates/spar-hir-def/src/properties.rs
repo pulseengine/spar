@@ -284,8 +284,70 @@ impl PropertyMap {
     }
 
     /// The modal binding recorded for the key `(set, name)` exactly.
-    pub(crate) fn modal_for_key(&self, key: &(CiName, CiName)) -> Option<&ModalBinding> {
+    pub fn modal_for_key(&self, key: &(CiName, CiName)) -> Option<&ModalBinding> {
         self.modal.get(key)
+    }
+
+    /// Every value in the map, the modal ones too.
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut PropertyValue> {
+        let modal = self.modal.values_mut().flat_map(|m| &mut m.values);
+        (self.props.values_mut().flatten()).chain(modal.map(|m| &mut m.value))
+    }
+
+    /// Put the value of the property that a value names (`Deadline => Period`)
+    /// in the place of the name. Only where that is simple: the named property
+    /// has one value here, for all modes, which names no other. A name left
+    /// over is for the caller of [`Self::named_property`] to report.
+    pub(crate) fn follow_property_names(&mut self, spend: &mut dyn FnMut(&PropertyValue) -> bool) {
+        loop {
+            // Few values are a name, and nearly none of these names a property
+            // that the element has.
+            let found = self.props.iter().find_map(|(key, values)| {
+                values.iter().enumerate().find_map(|(i, value)| {
+                    let named = self.named_property(value)?;
+                    let [one] = self.props.get(&named)?.as_slice() else {
+                        return None;
+                    };
+                    let expr = one.typed_expr.as_ref()?;
+                    let simple = !self.modal.contains_key(&named)
+                        && !self.modal.contains_key(key)
+                        && !matches!(expr, crate::item_tree::PropertyExpr::Enum(_));
+                    simple.then(|| (key.clone(), i, one))
+                })
+            });
+            // Each turn leaves one name less, so this ends.
+            let Some((key, i, named)) = found else {
+                return;
+            };
+            if !spend(named) {
+                return;
+            }
+            let (text, expr) = (named.value.clone(), named.typed_expr.clone());
+            let Some(value) = self.props.get_mut(&key).and_then(|v| v.get_mut(i)) else {
+                return;
+            };
+            value.value = text;
+            value.typed_expr = expr;
+        }
+    }
+
+    /// The key of the property whose value `value` asks for by its name, as
+    /// `Deadline => Period` does. AADL takes the name of a property for a value
+    /// only if both have one type, and that tells it from an enumeration
+    /// literal: `Queue_Processing_Protocol => Priority` names no property.
+    pub fn named_property(&self, value: &PropertyValue) -> Option<(CiName, CiName)> {
+        let Some(crate::item_tree::PropertyExpr::Enum(name)) = &value.typed_expr else {
+            return None;
+        };
+        let (set, name) = name
+            .as_str()
+            .split_once("::")
+            .unwrap_or(("", name.as_str()));
+        let set_of_value = value.name.property_set.as_ref().map_or("", Name::as_str);
+        let type_of = crate::standard_properties::declared_type;
+        let ty = type_of(set, name)?;
+        let same = type_of(set_of_value, value.name.property_name.as_str()) == Some(ty);
+        (same && !ty.contains("reference")).then(|| Self::key(set, name))
     }
 
     /// This map as it reads in one system operation mode.
@@ -1014,5 +1076,34 @@ mod tests {
         let mut c = PropertyMap::new();
         c.add_with_reference_context(make_prop(None, "P", "1", false), idx(0));
         assert_ne!(a, c, "a different reference context is not");
+    }
+
+    #[test]
+    fn following_names_stops_when_no_more_may_be_copied() {
+        let value = |name: &str, typed| PropertyValue {
+            typed_expr: Some(typed),
+            ..make_prop(None, name, "x", true)
+        };
+        let copies = |allowed: usize| {
+            let mut map = PropertyMap::new();
+            let text = PropertyExpr::StringLit("a.c".to_string());
+            map.add(value("Source_Text", PropertyExpr::List(vec![text])));
+            let name = PropertyExpr::Enum("Source_Text".into());
+            for _ in 0..50 {
+                map.add(value("Hardware_Description_Source_Text", name.clone()));
+            }
+            let mut asked = 0;
+            map.follow_property_names(&mut |_| {
+                asked += 1;
+                asked <= allowed
+            });
+            let values = &map.props[&PropertyMap::key("", "Hardware_Description_Source_Text")];
+            assert_eq!(values.len(), 50);
+            let is_list = |v: &&PropertyValue| matches!(v.typed_expr, Some(PropertyExpr::List(_)));
+            values.iter().filter(is_list).count()
+        };
+        assert_eq!(copies(100), 50);
+        assert_eq!(copies(3), 3);
+        assert_eq!(copies(0), 0);
     }
 }
