@@ -4269,6 +4269,28 @@ artifacts:
       - type: verifies
         target: REQ-GUARD-HUMAN-SCOPED-001
 
+  - id: TEST-CI-LEAN-CACHE-001
+    type: feature
+    title: Fetching Mathlib's files is tried three times and then red
+    status: implemented
+    description: |-
+      tools/ci/get-mathlib.sh --self-test runs the script with a stand-in for lake that fails 0, 1, 2 and 3 times, and checks the exit code, the number of tries and the message. The Lean job runs it before the real fetch. Where the copy is saved is seen in the list of caches after a merge, not in this test.
+    release: v0.51.2
+    tags: [ci, lean]
+    fields:
+      method: automated-test
+      steps:
+        - run: tools/ci/get-mathlib.sh --self-test
+    links:
+      - type: satisfies
+        target: REQ-CI-LEAN-CACHE-001
+      - type: verifies
+        target: REQ-CI-LEAN-CACHE-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-25T04:20:00Z
+
   - id: TEST-GUARD-LEAN-SORRY-FLOOR
     type: feature
     title: A `sorry` cannot exempt itself from the sorry gate by writing a comment
