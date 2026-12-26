@@ -2449,7 +2449,7 @@ fn cmd_verify(args: &[String]) {
             .count();
         let assertion_failed = assertion_results
             .iter()
-            .filter(|r| r.status == verify::Status::Fail)
+            .filter(|r| r.status != verify::Status::Pass)
             .count();
 
         report.total += assertion_results.len();

@@ -408,6 +408,7 @@ impl SystemInstance {
             pending_applies_to: Vec::new(),
             refined_origins: FxHashMap::default(),
             applies_to_fallbacks: FxHashSet::default(),
+            constant_values: FxHashSet::default(),
             features_complete: FxHashSet::default(),
             feature_chain_incomplete: false,
             depth: 0,
@@ -1922,6 +1923,7 @@ struct ImplChainResult {
 /// Result of resolving an `applies to <dotted-path>` target.
 ///
 /// Used internally by [`Builder::resolve_applies_to_path`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AppliesTarget {
     /// All segments named subcomponents; resolved to this component.
     Component(ComponentInstanceIdx),
@@ -1975,6 +1977,11 @@ struct Builder<'a> {
         ComponentInstanceIdx,
         (crate::resolver::CiName, crate::resolver::CiName),
     )>,
+    /// What a `constant` value was given to with `applies to`, and the property.
+    constant_values: FxHashSet<(
+        AppliesTarget,
+        (crate::resolver::CiName, crate::resolver::CiName),
+    )>,
     /// Component instances whose feature list is KNOWN to be complete: the
     /// classifier's type resolved and every `extends` ancestor resolved too.
     /// Only for these can a connection end that names a missing feature be
@@ -1996,7 +2003,8 @@ struct Builder<'a> {
 }
 
 /// A property association queued for its `applies to` target: the declaring
-/// component, the path, the value, and the association's modal values.
+/// component, the path, the value, the association's modal values, and whether
+/// it is `constant`.
 /// A feature's own property associations: the item tree that declares them
 /// and their indices in it.
 type FeatureProps = (usize, Vec<crate::item_tree::PropertyAssociationIdx>);
@@ -2006,6 +2014,7 @@ type PendingAppliesTo = (
     String,
     crate::properties::PropertyValue,
     Option<crate::properties::ModalBinding>,
+    bool,
 );
 
 impl<'a> Builder<'a> {
@@ -3658,10 +3667,15 @@ impl<'a> Builder<'a> {
         match pa.applies_to.as_deref() {
             Some(path) if !path.trim().is_empty() => {
                 copied.add(path.len());
-                pending.push((owner, path.to_string(), prop, modal));
+                pending.push((owner, path.to_string(), prop, modal, pa.is_constant));
             }
             _ => map.add_modal(prop, source, modal, None),
         }
+    }
+
+    /// How many components `comp` is in.
+    fn depth(&self, comp: ComponentInstanceIdx) -> usize {
+        std::iter::successors(self.components[comp].parent, |&c| self.components[c].parent).count()
     }
 
     /// Post-instantiation pass: attach properties declared with
@@ -3690,8 +3704,12 @@ impl<'a> Builder<'a> {
     /// that matches neither a subcomponent nor a feature), the property stays
     /// on the declaring component and a diagnostic is recorded for that path.
     fn resolve_pending_applies_to(&mut self) {
-        let pending = std::mem::take(&mut self.pending_applies_to);
-        for (owner, path, prop, modal) in pending {
+        let mut pending = std::mem::take(&mut self.pending_applies_to);
+        // The outermost declarer has the last word, so the innermost comes
+        // first, as in OSATE (InstantiateModel.cacheProperties goes through the
+        // instances in post-order). The sort keeps the order of one declarer.
+        pending.sort_by_cached_key(|(owner, ..)| std::cmp::Reverse(self.depth(*owner)));
+        for (owner, path, prop, modal, constant) in pending {
             if self.is_over_limit() {
                 return;
             }
@@ -3713,8 +3731,8 @@ impl<'a> Builder<'a> {
             match elements.as_slice() {
                 // Degenerate (all-whitespace) path: preserve the historical
                 // single-element behavior by resolving the string as-is.
-                [] => self.attach_applies_to(owner, &path, prop, modal),
-                [single] => self.attach_applies_to(owner, single, prop, modal),
+                [] => self.attach_applies_to(owner, &path, prop, modal, constant),
+                [single] => self.attach_applies_to(owner, single, prop, modal, constant),
                 // A genuine list: the property applies to each element, so each
                 // target gets its own copy. Resolving per element also means a
                 // partial list reports only the elements that failed, naming a
@@ -3724,7 +3742,13 @@ impl<'a> Builder<'a> {
                         if self.is_over_limit() {
                             return;
                         }
-                        self.attach_applies_to(owner, element, prop.clone(), modal.clone());
+                        self.attach_applies_to(
+                            owner,
+                            element,
+                            prop.clone(),
+                            modal.clone(),
+                            constant,
+                        );
                     }
                 }
             }
@@ -3871,6 +3895,33 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether `added` by `owner` would join a value at `to` whose references
+    /// start at another component. A property has one such start for all of its
+    /// values, so those of the value before would be looked up from `owner`.
+    fn mixes_references(
+        &self,
+        to: AppliesTarget,
+        key: &(crate::resolver::CiName, crate::resolver::CiName),
+        added: &crate::properties::PropertyValue,
+        owner: ComponentInstanceIdx,
+    ) -> bool {
+        let map = match to {
+            AppliesTarget::Component(c) => self.property_maps.get(&c),
+            AppliesTarget::Feature(f) => self.feature_property_maps.get(&f),
+            AppliesTarget::Connection(c) => self.connection_property_maps.get(&c),
+            AppliesTarget::Unresolvable => None,
+        };
+        let refers = |p: &crate::properties::PropertyValue| {
+            p.value.to_ascii_lowercase().contains("reference")
+        };
+        map.is_some_and(|map| {
+            let before = map.values_for_key(key).map_or(&[][..], Vec::as_slice);
+            !before.is_empty()
+                && map.reference_context_for_key(key) != Some(owner)
+                && (refers(added) || before.iter().any(refers))
+        })
+    }
+
     /// Resolve a single `applies to` containment path and attach `prop` to the
     /// element it names, or — when it resolves to nothing — keep it on `owner`
     /// and record a diagnostic naming that one path.
@@ -3880,24 +3931,55 @@ impl<'a> Builder<'a> {
         path: &str,
         prop: crate::properties::PropertyValue,
         modal: Option<crate::properties::ModalBinding>,
+        constant: bool,
     ) {
         self.copied.add_property(&prop);
         self.copied.add_modal(modal.as_ref());
         self.copied.add(path.len());
-        match self.resolve_applies_to_path(owner, path) {
+        let to = self.resolve_applies_to_path(owner, path);
+        let key = PropertyMap::key_of(&prop.name);
+        if to != AppliesTarget::Unresolvable {
+            let at = (to, key.clone());
+            if self.constant_values.contains(&at) {
+                self.diagnostics.push(InstanceDiagnostic {
+                    message: format!(
+                        "'{}' of '{path}' is constant further in, so this value was not used",
+                        prop.name
+                    ),
+                    path: vec![self.components[owner].name.clone()],
+                });
+                return;
+            }
+            if prop.is_append && self.mixes_references(to, &key, &prop, owner) {
+                self.diagnostics.push(InstanceDiagnostic {
+                    message: format!(
+                        "'{}' of '{path}' adds to a value from another component with +=>, and \
+                         spar resolves the references of one value from one component only, so \
+                         this value was not used; state all of them in one list",
+                        prop.name
+                    ),
+                    path: vec![self.components[owner].name.clone()],
+                });
+                return;
+            }
+            if constant {
+                self.constant_values.insert(at);
+            }
+        }
+        match to {
             AppliesTarget::Component(target) => {
                 // The value's `reference (...)` terms resolve from `owner`,
                 // the component that declared the association, not from
                 // `target` (REQ-AADL-REF-CONTEXT-001).
                 //
-                // A recovery value recorded in `applies_to_fallbacks` is never
-                // replaced here: every value attached to a component through
-                // `applies to` comes from a STRICT ancestor, whose associations
-                // are queued before the component's own (instantiation is
-                // top-down), so they are attached before its recovery value.
+                // It replaces a recovery value recorded in
+                // `applies_to_fallbacks`, which came first, from further in.
                 //
                 // Its `in modes` lists name `owner`'s modes too: the binding
                 // was recorded against the declarer when it was queued.
+                if !prop.is_append {
+                    self.applies_to_fallbacks.remove(&(target, key));
+                }
                 self.property_maps.entry(target).or_default().add_modal(
                     prop,
                     PropertySource::Contained { declarer: owner },
@@ -3941,7 +4023,6 @@ impl<'a> Builder<'a> {
                 // from the owner either (REQ-AADL-PROPERTY-INHERIT-001).
                 // An append (`+=>`) leaves an existing value the owner's own;
                 // only an assignment replaces it with the recovery value.
-                let key = PropertyMap::key_of(&prop.name);
                 let holds = self
                     .property_maps
                     .get(&owner)
@@ -7539,6 +7620,91 @@ end A;
             inst.properties_for(t).get_all("", "Source_Text").is_empty(),
             "a recovery value alone is not inherited"
         );
+    }
+
+    /// `Top.impl` holds `mid`, which holds `app`, which holds the thread `t`.
+    /// `inner` and `outer` are the properties of `M.impl` and `Top.impl`.
+    fn two_levels(inner: &str, outer: &str) -> SystemInstance {
+        let src = format!(
+            r#"
+package W
+public
+  thread T
+  end T;
+  process P
+  end P;
+  process implementation P.impl
+    subcomponents
+      t : thread T;
+  end P.impl;
+  system M
+  end M;
+  system implementation M.impl
+    subcomponents
+      app : process P.impl;
+    properties
+      {inner}
+  end M.impl;
+  system Top
+  end Top;
+  system implementation Top.impl
+    subcomponents
+      mid : system M.impl;
+    properties
+      {outer}
+  end Top.impl;
+end W;
+"#
+        );
+        instantiate_aadl(&src, "W", "Top", "impl")
+    }
+
+    // rivet: verifies REQ-AADL-PROPERTY-OUTER-WINS-001
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn an_outer_value_in_the_place_of_a_recovery_value_is_inherited() {
+        // The value for `nosuch` stays on `mid` and is not inherited. An outer
+        // `=>` replaces it with a value that `mid` really has; `+=>` does not.
+        let inner = "Source_Text => (\"a.c\") applies to nosuch;";
+        for (arrow, on_mid, on_t) in [
+            ("=>", vec!["(\"b.c\")"], vec!["(\"b.c\")"]),
+            ("+=>", vec!["(\"a.c\")", "(\"b.c\")"], vec![]),
+        ] {
+            let outer = format!("Source_Text {arrow} (\"b.c\") applies to mid;");
+            let inst = two_levels(inner, &outer);
+            for (path, values) in [("Top.impl/mid", on_mid), ("Top.impl/mid/app/t", on_t)] {
+                let props = inst.properties_for(by_path(&inst, path));
+                assert_eq!(props.get_all("", "Source_Text"), values, "{arrow} {path}");
+            }
+        }
+    }
+
+    // rivet: verifies REQ-AADL-PROPERTY-OUTER-WINS-001
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn an_outer_list_is_refused_if_either_part_holds_a_reference() {
+        for (before, added, joined) in [
+            ("(reference (app))", "(\"b\")", false),
+            ("(\"a\")", "(reference (mid))", false),
+            ("(\"a\")", "(\"b\")", true),
+        ] {
+            let inst = two_levels(
+                &format!("X::Q => {before} applies to app;"),
+                &format!("X::Q +=> {added} applies to mid.app;"),
+            );
+            let props = inst.properties_for(by_path(&inst, "Top.impl/mid/app"));
+            let expected = if joined {
+                vec![before, added]
+            } else {
+                vec![before]
+            };
+            assert_eq!(props.get_all("X", "Q"), expected, "{before} {added}");
+            let refused = inst
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("adds to a value from another component"));
+            assert_eq!(refused, !joined, "{before} {added}: {:?}", inst.diagnostics);
+        }
     }
 
     // rivet: verifies REQ-AADL-PROPERTY-INHERIT-001

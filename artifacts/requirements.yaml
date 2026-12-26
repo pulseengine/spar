@@ -8819,3 +8819,51 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-6
       timestamp: 2026-12-24T10:55:00Z
+  - id: REQ-RTA-PARTITION-NOT-CHECKED-001
+    type: requirement
+    title: spar shall not call a thread in a partition in time without reading when the partition runs
+    status: implemented
+    description: |-
+      rta warns that a thread in a partition was not checked, and spar verify answers NOT CHECKED, which counts as failed. A thread that misses its deadline even with a whole processor stays an error. An assertion about the findings of rta is NOT CHECKED too. A late interrupt chain stays an error. scheduling adds up the threads of all partitions of a processor, also in each mode, and reports more than 100 %.
+      NOT CLAIMED: the response time of a thread in a partition; whether the windows of a partition are long enough for its threads.
+    release: v0.51.2
+    tags: [analysis, scheduling, partitioning]
+    links:
+      - type: depends-on
+        target: REQ-AADL-PROPERTY-ONE-NAME-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-24T10:55:00Z
+  - id: REQ-AADL-PROPERTY-OUTER-WINS-001
+    type: requirement
+    title: Of two values set with applies to, the one of the outer component shall count
+    status: implemented
+    description: |-
+      A system can correct a value that a subsystem sets for its own element, which is how a supplier's part is adapted. The values are applied from the innermost declarer to the outermost, as OSATE does (InstantiateModel.cacheProperties), and of two in one component the later one counts. An outer `+=>` adds to the inner list; where one of the two has references it is an error, because spar resolves the references of one property from one component only. A value that is `constant` stays, and the attempt to replace it is an error.
+      NOT CLAIMED: `constant` on a value that is not set with `applies to`.
+    release: v0.51.2
+    tags: [aadl, properties, analysis]
+    links:
+      - type: depends-on
+        target: REQ-AADL-PROPERTY-ONE-NAME-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-24T10:55:00Z
+  - id: REQ-ANALYSIS-TRANSFER-TIME-001
+    type: requirement
+    title: The latency of a flow shall include the time of its connections on their buses
+    status: implemented
+    description: |-
+      AADL gives Transmission_Time as a record of a fixed time and a time per byte, and it belongs on the bus. A connection adds the longest fixed time and the longest time per byte for the size of its data, for each bus it is bound to. A Transmission_Time on the owner of the flow still counts at each change of processor; of the two the longer one counts. An Inter_Processor_Overhead comes on top. Where the size of the data is not known, latency warns that the time per byte was not counted, and spar verify answers NOT CHECKED. A record with another field, without one of the two, or with a value that is no time is an error. Transfer times alone are no latency: where no component of the flow has a time, the answer stays "not computed".
+      NOT CLAIMED: waiting for a busy bus; the bus under a virtual bus; the time in the best case; access connections; a bus with Spar_Network properties, whose bound wctt gives.
+    release: v0.51.2
+    tags: [analysis, latency, aadl]
+    links:
+      - type: depends-on
+        target: REQ-AADL-PROPERTY-ONE-NAME-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-24T13:20:00Z

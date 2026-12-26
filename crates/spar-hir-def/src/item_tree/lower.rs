@@ -1594,12 +1594,16 @@ fn lower_single_property_association(node: &SyntaxNode) -> Option<PropertyAssoci
         });
 
     let modal_values = extract_modal_values(node);
+    let is_constant = node
+        .children_with_tokens()
+        .any(|t| t.kind() == SyntaxKind::CONSTANT_KW);
 
     Some(PropertyAssociationItem {
         name,
         value,
         typed_value,
         is_append,
+        is_constant,
         in_binding,
         applies_to,
         in_modes,

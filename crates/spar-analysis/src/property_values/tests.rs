@@ -76,7 +76,20 @@ fn a_value_nobody_can_read_is_an_error_with_its_reason() {
         ("Period => -10 ms", "it is negative"),
         ("Priority => -5", "it is out of range"),
         ("Period => 1000000000 hr", "it is too large"),
+        // The two parts of a transfer time.
         ("Transmission_Time => 5", "it has no unit"),
+        (
+            "Transmission_Time => [Fixed => 1 us;]",
+            "it has no field 'PerByte'",
+        ),
+        (
+            "Transmission_Time => [Fixed => 1 us; PerByte => 1 ns; Extra => 1 ns;]",
+            "it has a field 'Extra'",
+        ),
+        (
+            "Transmission_Time => [Fixed => 1 us; PerByte => 1;]",
+            "in its field 'PerByte', it has no unit",
+        ),
         // Arithmetic.
         ("Period => 5 ms + 5 ms", "it is arithmetic"),
     ] {
@@ -117,6 +130,7 @@ fn what_spar_reads_gives_no_error() {
         "Source_Text +=> (\"a.c\")",
         "Dispatch_Protocol => \"Periodic\"",
         "Transmission_Time => 1 ms",
+        "Transmission_Time => [fixed => 1 us .. 2 us; PerByte => 1 ns;]",
         "Base_Address => 4096",
         // spar does not know the property, so neither its type.
         "My_Set::Period => \"often\"",
@@ -351,7 +365,7 @@ fn a_property_outside_the_table_has_its_kind_only_in_its_sets() {
         (
             "Communication_Properties",
             "Transmission_Time",
-            of(Quantity::Time),
+            Some(Kind::TransferTime),
         ),
         ("", "Poll_Segment_Time", of(Quantity::Time)),
         (

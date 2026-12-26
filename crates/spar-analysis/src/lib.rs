@@ -54,6 +54,7 @@ pub mod rta;
 pub mod scheduling;
 pub mod scheduling_verified;
 pub mod subcomponent_rules;
+mod transfer_time;
 pub mod wctt;
 pub mod weight_power;
 pub mod wrpc_binding;
@@ -114,6 +115,9 @@ pub struct AnalysisDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum DiagnosticData {
+    /// Any analysis: it did not decide about this element. `spar verify`
+    /// passes no requirement on an analysis that says so.
+    NotChecked { not_checked: bool },
     /// `emv2_propagation`: one error propagation chain.
     Emv2Chain {
         error_type: String,
@@ -423,6 +427,8 @@ pub(crate) fn component_depth(instance: &SystemInstance, idx: ComponentInstanceI
     depth
 }
 
+#[cfg(test)]
+mod lib_tests;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(test)]

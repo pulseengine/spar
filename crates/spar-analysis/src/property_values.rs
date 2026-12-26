@@ -20,6 +20,7 @@ use spar_hir_def::resolver::CiName;
 use spar_hir_def::standard_properties::property_declarations;
 
 use crate::property_accessors::{SIZE_UNIT_FACTORS, TIME_UNIT_FACTORS};
+use crate::transfer_time::{FIXED, PER_BYTE};
 use crate::{Analysis, AnalysisDiagnostic, Severity, component_path};
 
 pub const ANALYSIS_NAME: &str = "property_values";
@@ -283,6 +284,8 @@ enum Kind {
     },
     /// A record; spar has no table of its fields.
     Record,
+    /// `[Fixed => <time range>; PerByte => <time range>;]`, or one time.
+    TransferTime,
     ListOf(Box<Kind>),
     /// A range, or one value for both ends.
     RangeOf(Box<Kind>),
@@ -297,7 +300,6 @@ const POWERS: &[&str] = &[
     "Power_Capacity",
 ];
 const TIMES: &[&str] = &[
-    "Transmission_Time",
     "Context_Switch_Time",
     "Inter_Processor_Overhead",
     "Interrupt_Overhead",
@@ -323,6 +325,9 @@ fn kind_not_listed(set: &str, name: &str) -> Option<Kind> {
     }
     let timing = ["", "Timing_Properties", "Communication_Properties"];
     let own = ["SPAR_Properties", "Spar_Timing"];
+    if set_is(&timing) && name_is(&["Transmission_Time"]) {
+        return Some(Kind::TransferTime);
+    }
     if (set_is(&timing) || set_is(&own)) && name_is(TIMES) {
         return quantity(Quantity::Time);
     }
@@ -450,6 +455,10 @@ impl Kind {
             Kind::AnyName => "a name".to_string(),
             Kind::Reference { .. } => "a reference to an element of the model".to_string(),
             Kind::Record => "a record".to_string(),
+            Kind::TransferTime => format!(
+                "a record [{FIXED} => <time range>; {PER_BYTE} => <time range>;], or {}",
+                time_range().expected()
+            ),
             Kind::ListOf(element) => format!("{}, or a list of them", element.expected()),
             Kind::RangeOf(bound) => format!("{}, or a range of them", bound.expected()),
         }
@@ -457,6 +466,10 @@ impl Kind {
 }
 
 // ── Whether a value is that ──────────────────────────────────────────
+
+fn time_range() -> Kind {
+    Kind::RangeOf(Box::new(Kind::Quantity(Quantity::Time)))
+}
 
 /// Why no reader of any of `kinds` can read `expr`; `None` if one can.
 fn problem_with(
@@ -503,6 +516,24 @@ fn problem(
                 .or_else(|| delta.and_then(|d| again(d, k)))
         }
         (Kind::RangeOf(k), one) => again(one, k),
+        (Kind::TransferTime, PropertyExpr::Record(fields)) => {
+            let known = [FIXED, PER_BYTE];
+            let named = |n: &str| {
+                (fields.iter()).find(move |(name, _)| name.as_str().eq_ignore_ascii_case(n))
+            };
+            let extra = (fields.iter())
+                .find(|(name, _)| !known.iter().any(|k| k.eq_ignore_ascii_case(name.as_str())));
+            if let Some((name, _)) = extra {
+                return Some(format!("it has a field '{name}'"));
+            }
+            known.iter().find_map(|&k| match named(k) {
+                None => Some(format!("it has no field '{k}'")),
+                Some((_, value)) => {
+                    again(value, &time_range()).map(|p| format!("in its field '{k}', {p}"))
+                }
+            })
+        }
+        (Kind::TransferTime, one) => again(one, &time_range()),
         // `(reference (x))` for a single reference is read too.
         (Kind::Reference { .. }, PropertyExpr::List(items)) => {
             items.iter().find_map(|i| again(i, kind))
