@@ -28,8 +28,9 @@ use crate::property_accessors::{
     ProcessorGroups, get_execution_time, get_execution_time_range, get_latency_budget,
     get_processor_binding, get_timing_property,
 };
+use crate::transfer_time::{self, TransferTime};
 use crate::wctt::compute_network_hop_latency;
-use crate::{Analysis, AnalysisDiagnostic, Severity, component_path};
+use crate::{Analysis, AnalysisDiagnostic, DiagnosticData, Severity, component_path};
 
 /// End-to-end flow latency analysis.
 pub struct LatencyAnalysis;
@@ -80,7 +81,16 @@ impl Analysis for LatencyAnalysis {
             // processor boundary crossing — only when the connection is
             // *not* served by a Spar_Network-annotated switched bus).
             let owner_props_for_overhead = instance.properties_for(e2e.owner);
-            let inter_proc_overhead_ps = get_inter_processor_overhead(owner_props_for_overhead);
+            let inter_proc_overhead = get_inter_processor_overhead(owner_props_for_overhead);
+            // What the connections since the last component add: their time on
+            // the buses they are bound to, and the size of what they carry
+            // (REQ-ANALYSIS-TRANSFER-TIME-001).
+            let mut transfer_ps: u64 = 0;
+            // What all transfers add. Alone it is no latency (spar#455).
+            let mut transfers_ps: u64 = 0;
+            let mut payload: Option<u64> = None;
+            // Connections whose time per byte is not in the sum.
+            let mut without_size: Vec<String> = Vec::new();
 
             // Track per-chain hop typology for the LatencyHopMixed marker.
             // We deliberately count compute hops only on chains that *also*
@@ -146,6 +156,23 @@ impl Analysis for LatencyAnalysis {
                         suppress_next_legacy_overhead = true;
                     } else {
                         suppress_next_legacy_overhead = false;
+                        if let Some(conn) =
+                            transfer_time::connection_named(instance, *ctx, conn_name)
+                        {
+                            let bytes = transfer_time::bytes_of(instance, conn);
+                            payload = payload.or(bytes);
+                            for bus in transfer_time::bound_to(instance, conn) {
+                                let Some(time) = TransferTime::of(instance.properties_for(bus))
+                                else {
+                                    continue;
+                                };
+                                let (time, all) = time.for_bytes(bytes);
+                                transfer_ps = transfer_ps.saturating_add(time);
+                                if !all {
+                                    without_size.push(conn_name.to_string());
+                                }
+                            }
+                        }
                     }
 
                     continue;
@@ -158,6 +185,10 @@ impl Analysis for LatencyAnalysis {
                 else {
                     continue;
                 };
+                let on_buses = std::mem::take(&mut transfer_ps);
+                let bytes = payload.take();
+                worst_case_ps = worst_case_ps.saturating_add(on_buses);
+                transfers_ps = transfers_ps.saturating_add(on_buses);
 
                 if let Some(child_idx) = *child {
                     let child_comp = instance.component(child_idx);
@@ -219,9 +250,22 @@ impl Analysis for LatencyAnalysis {
                         // when we did *not* already account for the
                         // crossing through a WCTT-derived network hop.
                         if !suppress_next_legacy_overhead
-                            && let Some(overhead) = inter_proc_overhead_ps
+                            && let Some(overhead) = inter_proc_overhead
                         {
-                            worst_case_ps = worst_case_ps.saturating_add(overhead);
+                            let (time, all) = overhead.time.for_bytes(bytes);
+                            // Two statements about one transfer: the longer
+                            // counts. An overhead comes on top of a transfer.
+                            let added = match overhead.is_transfer {
+                                true => time.saturating_sub(on_buses),
+                                false => time,
+                            };
+                            worst_case_ps = worst_case_ps.saturating_add(added);
+                            if overhead.is_transfer {
+                                transfers_ps = transfers_ps.saturating_add(added);
+                            }
+                            if !all {
+                                without_size.push(format!("to {}", child_comp.name));
+                            }
                         }
                     }
 
@@ -251,6 +295,10 @@ impl Analysis for LatencyAnalysis {
                 suppress_next_legacy_overhead = false;
             }
 
+            // A flow may end with a connection.
+            worst_case_ps = worst_case_ps.saturating_add(transfer_ps);
+            transfers_ps = transfers_ps.saturating_add(transfer_ps);
+
             if chain_unservable {
                 continue;
             }
@@ -274,11 +322,11 @@ impl Analysis for LatencyAnalysis {
             // derived, so do not render it as a latency range. Report it as an
             // Error — "not computed" — rather than an INFO carrying `0.000`,
             // which a reader (or a budget check) would otherwise take for a
-            // satisfied bound. Nothing was derived when the worst case is still
-            // zero AND no execution time was read (an exec may legitimately be
+            // satisfied bound. Nothing was derived when the worst case holds
+            // only transfers AND no execution time was read (an exec may legitimately be
             // `0 ns`). The `missing timing properties` warning above already
             // names which components lacked timing.
-            if worst_case_ps == 0 && !saw_exec {
+            if worst_case_ps == transfers_ps && !saw_exec {
                 diags.push(AnalysisDiagnostic {
                     severity: Severity::Error,
                     message: format!(
@@ -292,6 +340,24 @@ impl Analysis for LatencyAnalysis {
                     data: None,
                 });
                 continue;
+            }
+
+            if !without_size.is_empty() {
+                without_size.dedup();
+                diags.push(AnalysisDiagnostic {
+                    severity: Severity::Warning,
+                    message: format!(
+                        "end-to-end flow '{}': the time per byte (Transmission_Time) was not \
+                         counted for {}, because the size of its data is not \
+                         known, so the worst case is longer than the one given; state the \
+                         Data_Size of the data type",
+                        e2e.name,
+                        without_size.join(", ")
+                    ),
+                    path: owner_path.clone(),
+                    analysis: self.name().to_string(),
+                    data: Some(DiagnosticData::NotChecked { not_checked: true }),
+                });
             }
 
             // Report latency range
@@ -311,7 +377,7 @@ impl Analysis for LatencyAnalysis {
                     owner: owner_path.join("."),
                     best_ps: best_case_ps,
                     worst_ps: worst_case_ps,
-                    incomplete: !missing_timing.is_empty(),
+                    incomplete: !missing_timing.is_empty() || !without_size.is_empty(),
                 }),
             });
 
@@ -484,8 +550,16 @@ impl Analysis for LatencyAnalysis {
                 // Collect processor bindings for each flow segment component
                 let mut prev_binding: Option<String> = None;
                 let mut crosses_boundary = false;
+                // Whether a bus since the last component says how long it takes.
+                let mut has_transfer_time = false;
 
                 for step in expand_flow_steps(instance, e2e.owner, &e2e.segments) {
+                    if let FlowStep::Conn { ctx, name } = &step {
+                        let conn = transfer_time::connection_named(instance, *ctx, name);
+                        let buses = conn.map(|c| transfer_time::bound_to(instance, c));
+                        has_transfer_time |= (buses.iter().flatten())
+                            .any(|&b| TransferTime::of(instance.properties_for(b)).is_some());
+                    }
                     // Component steps only; connections carry no binding. The
                     // expansion is the one the latency walk above used, so a
                     // crossing it applied is the crossing this note reports.
@@ -502,9 +576,11 @@ impl Analysis for LatencyAnalysis {
                         if let Some(ref cur) = binding
                             && let Some(ref prev) = prev_binding
                             && !cur.eq_ignore_ascii_case(prev)
+                            && !has_transfer_time
                         {
                             crosses_boundary = true;
                         }
+                        has_transfer_time = false;
                         if binding.is_some() {
                             prev_binding = binding;
                         }
@@ -736,15 +812,32 @@ struct ComputeHopAnnotation {
     exec_ps: u64,
 }
 
+/// What the owner of a flow states for each change of processor.
+#[derive(Debug, Clone, Copy)]
+struct BoundaryTime {
+    time: TransferTime,
+    /// `Transmission_Time`, not an overhead.
+    is_transfer: bool,
+}
+
 /// Read inter-processor communication overhead in picoseconds.
 ///
 /// Checks `SPAR_Properties::Inter_Processor_Overhead`,
 /// `Timing_Properties::Inter_Processor_Overhead` (unqualified fallback),
-/// then `Timing_Properties::Transmission_Time`. Returns `None` when none
+/// then `Transmission_Time`, which may depend on the size. Returns `None` when none
 /// of these properties are set.
-fn get_inter_processor_overhead(props: &spar_hir_def::properties::PropertyMap) -> Option<u64> {
+fn get_inter_processor_overhead(
+    props: &spar_hir_def::properties::PropertyMap,
+) -> Option<BoundaryTime> {
     use crate::property_accessors::extract_time_ps;
     use spar_hir_def::property_value::parse_time_value;
+    let time = |fixed_ps, is_transfer| BoundaryTime {
+        time: TransferTime {
+            fixed_ps,
+            per_byte_ps: 0,
+        },
+        is_transfer,
+    };
 
     // Try SPAR_Properties::Inter_Processor_Overhead (typed path).
     if let Some(expr) = props
@@ -752,7 +845,7 @@ fn get_inter_processor_overhead(props: &spar_hir_def::properties::PropertyMap) -
         .or_else(|| props.get_typed("", "Inter_Processor_Overhead"))
         && let Some(ps) = extract_time_ps(expr)
     {
-        return Some(ps);
+        return Some(time(ps, false));
     }
 
     // String fallback for Inter_Processor_Overhead.
@@ -761,16 +854,22 @@ fn get_inter_processor_overhead(props: &spar_hir_def::properties::PropertyMap) -
         .or_else(|| props.get("", "Inter_Processor_Overhead"))
         && let Some(ps) = parse_time_value(raw)
     {
-        return Some(ps);
+        return Some(time(ps, false));
     }
 
     // Try Timing_Properties::Inter_Processor_Overhead.
     if let Some(val) = get_timing_property(props, "Inter_Processor_Overhead") {
-        return Some(val);
+        return Some(time(val, false));
     }
 
     // Fall back to Transmission_Time.
-    get_timing_property(props, "Transmission_Time")
+    let transfer = |time| BoundaryTime {
+        time,
+        is_transfer: true,
+    };
+    TransferTime::of(props)
+        .map(transfer)
+        .or_else(|| get_timing_property(props, "Transmission_Time").map(|ps| time(ps, true)))
 }
 
 #[cfg(test)]
@@ -3652,5 +3751,169 @@ mod tests {
                 .all(|d| !d.message.contains("crosses processor boundaries")),
             "{diags:?}"
         );
+    }
+
+    // ── REQ-ANALYSIS-TRANSFER-TIME-001 ──────────────────────────────────
+    //
+    // Thread `a.t` (1 to 2 ms) sends to `b.t` (1 to 3 ms, every 10 ms) on
+    // another processor: 15 ms at worst without the bus. The bus takes 5 ms
+    // for the 100 bytes, 4 ms without counting them.
+
+    /// The text at each place of the model that differs.
+    #[derive(Debug, Clone, Copy)]
+    struct Places {
+        data: &'static str,
+        bus: &'static str,
+        connection: &'static str,
+        sink: &'static str,
+        top: &'static str,
+    }
+
+    const RECORD: &str = "Transmission_Time => [Fixed => 1 ms .. 4 ms; PerByte => 1 us .. 10 us;];";
+    const NO_SIZE: &str = "Data_Model::Data_Representation => Integer;";
+    const ON_BUS: Places = Places {
+        data: "Data_Size => 100 Bytes;",
+        bus: RECORD,
+        connection: "",
+        sink: "",
+        top: "Actual_Connection_Binding => (reference (net)) applies to c;",
+    };
+
+    /// All messages, and whether the result says that it is incomplete.
+    fn latency_of(places: Places) -> (Vec<String>, bool) {
+        let Places {
+            data,
+            bus,
+            connection,
+            sink,
+            top,
+        } = places;
+        let inst = crate::lib_tests::instance_of(&format!(
+            "package T
+public
+  data D
+    properties
+      {data}
+  end D;
+  bus Net
+    properties
+      {bus}
+  end Net;
+  processor Cpu
+  end Cpu;
+  thread Sender
+    features
+      o : out data port D;
+    flows
+      f : flow source o;
+    properties
+      Period => 10 ms;
+      Compute_Execution_Time => 1 ms .. 2 ms;
+  end Sender;
+  thread Receiver
+    features
+      i : in data port D;
+    flows
+      f : flow sink i {sink};
+    properties
+      Period => 10 ms;
+      Compute_Execution_Time => 1 ms .. 3 ms;
+  end Receiver;
+  process Pa
+    features
+      o : out data port D;
+    flows
+      f : flow source o;
+  end Pa;
+  process implementation Pa.i
+    subcomponents
+      t : thread Sender;
+    connections
+      ca : port t.o -> o;
+    flows
+      f : flow source t.f -> ca -> o;
+  end Pa.i;
+  process Pb
+    features
+      i : in data port D;
+    flows
+      f : flow sink i;
+  end Pb;
+  process implementation Pb.i
+    subcomponents
+      t : thread Receiver;
+    connections
+      cb : port i -> t.i;
+    flows
+      f : flow sink i -> cb -> t.f;
+  end Pb.i;
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      a : process Pa.i;
+      b : process Pb.i;
+      cpu1 : processor Cpu;
+      cpu2 : processor Cpu;
+      net : bus Net;
+    connections
+      c : port a.o -> b.i {connection};
+    flows
+      e : end to end flow a.f -> c -> b.f;
+    properties
+      Actual_Processor_Binding => (reference (cpu1)) applies to a;
+      Actual_Processor_Binding => (reference (cpu2)) applies to b;
+      {top}
+  end S.i;
+end T;
+"
+        ));
+        let found = LatencyAnalysis.analyze(&inst);
+        let open = Some(DiagnosticData::NotChecked { not_checked: true });
+        for d in found.iter().filter(|d| d.severity == Severity::Warning) {
+            assert_eq!(d.data, open, "{}", d.message);
+        }
+        let incomplete = found.iter().find_map(|d| match d.data {
+            Some(DiagnosticData::FlowLatency { incomplete, .. }) => Some(incomplete),
+            _ => None,
+        });
+        let messages = found.iter().map(|d| d.message.clone()).collect();
+        (messages, incomplete.expect("a latency"))
+    }
+
+    fn range(worst: &str) -> String {
+        format!("end-to-end flow 'e' latency: [2.000 ms .. {worst} ms]")
+    }
+
+    fn without_size(what: &str) -> String {
+        format!(
+            "end-to-end flow 'e': the time per byte (Transmission_Time) was not counted for \
+             {what}, because the size of its data is not known, so the worst case is longer than \
+             the one given; state the Data_Size of the data type"
+        )
+    }
+
+    #[test]
+    fn the_time_on_the_bus_counts_and_a_missing_size_is_said() {
+        assert_eq!(latency_of(ON_BUS), (vec![range("20.000")], false));
+        let no_size = Places {
+            data: NO_SIZE,
+            ..ON_BUS
+        };
+        let expected = vec![without_size("c"), range("19.000")];
+        assert_eq!(latency_of(no_size), (expected, true));
+
+        // The owner of the flow states the time for the change of processor.
+        let on_owner = Places {
+            top: RECORD,
+            ..ON_BUS
+        };
+        assert_eq!(latency_of(on_owner), (vec![range("20.000")], false));
+        let no_size = Places {
+            data: NO_SIZE,
+            ..on_owner
+        };
+        let expected = vec![without_size("to t"), range("19.000")];
+        assert_eq!(latency_of(no_size), (expected, true));
     }
 }

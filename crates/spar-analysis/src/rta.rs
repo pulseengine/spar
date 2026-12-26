@@ -63,7 +63,9 @@ use crate::property_accessors::{
     get_timing_property,
 };
 use crate::scheduling_verified::{self, RtaResult};
-use crate::{Analysis, AnalysisDiagnostic, ModalAnalysis, Severity, component_path};
+use crate::{
+    Analysis, AnalysisDiagnostic, DiagnosticData, ModalAnalysis, Severity, component_path,
+};
 
 /// Default ISR-utilization threshold above which `IsrOverloadedCpu` fires.
 /// Value is a percentage (30 = 30%).
@@ -454,6 +456,11 @@ impl RtaAnalysis {
                 continue;
             }
 
+            // A partition gets the processor for a part of the time only.
+            let in_partition = groups.resolved(&proc_key).is_some_and(|idx| {
+                instance.component(idx).category == ComponentCategory::VirtualProcessor
+            });
+
             // Sort highest priority first: explicit Priority (a LARGER value
             // is the higher priority, #526), then Rate Monotonic.
             threads
@@ -556,6 +563,25 @@ impl RtaAnalysis {
                                 analysis: self.name().to_string(),
                                 data: None,
                             });
+                        } else if in_partition {
+                            // What misses with a whole processor misses in a
+                            // partition. What is in time may still be late
+                            // (REQ-RTA-PARTITION-NOT-CHECKED-001).
+                            diags.push(AnalysisDiagnostic {
+                                severity: Severity::Warning,
+                                message: format!(
+                                    "thread '{}' in partition '{}' was not checked: rta does not \
+                                     read when the partition gets the processor. With a whole \
+                                     processor the response time is {} (deadline {})",
+                                    thread.name,
+                                    proc_name,
+                                    format_time(response_time),
+                                    format_time(thread.deadline_ps),
+                                ),
+                                path: thread_path.clone(),
+                                analysis: self.name().to_string(),
+                                data: Some(DiagnosticData::NotChecked { not_checked: true }),
+                            });
                         } else {
                             diags.push(AnalysisDiagnostic {
                                 severity: Severity::Info,
@@ -578,6 +604,7 @@ impl RtaAnalysis {
                         // own exec. ───────────────────────────────
                         if let Some(bcet_ps) = thread.exec_bcet_ps
                             && bcet_ps != thread.exec_ps
+                            && !in_partition
                         {
                             let r_bcet =
                                 scheduling_verified::compute_response_time_jittered_blocking(
@@ -633,7 +660,7 @@ impl RtaAnalysis {
                                         analysis: self.name().to_string(),
                                         data: None,
                                     });
-                                } else {
+                                } else if !in_partition {
                                     let slack = thread.deadline_ps - predicted;
                                     diags.push(AnalysisDiagnostic {
                                         severity: Severity::Info,
@@ -2519,5 +2546,39 @@ mod tests {
             "expected ISR interference to inflate response beyond 1.00 ms: {}",
             info.message,
         );
+    }
+
+    // ── partitions ──────────────────────────────────────────────
+
+    /// Thread `a` is in a partition, `b` has a whole processor.
+    #[test]
+    fn a_thread_in_a_partition_is_not_called_in_time() {
+        let inst = crate::lib_tests::partitioned("1 ms .. 2 ms", "1 ms .. 2 ms", "cpu.v1", "cpu2");
+        let open = Some(DiagnosticData::NotChecked { not_checked: true });
+        let found: Vec<_> = RtaAnalysis
+            .analyze(&inst)
+            .into_iter()
+            .map(|d| (d.severity, d.data == open, d.message))
+            .collect();
+        let expected = [
+            (
+                Severity::Warning,
+                true,
+                "thread 'a' in partition 'cpu.v1' was not checked: rta does not read when the \
+                 partition gets the processor. With a whole processor the response time is \
+                 2.00 ms (deadline 10.00 ms)",
+            ),
+            (
+                Severity::Info,
+                false,
+                "thread 'b' on processor 'cpu2': response time 2.00 ms <= deadline 10.00 ms",
+            ),
+            (
+                Severity::Info,
+                false,
+                "thread 'b' response band: BCET response 1.00 ms .. WCET response 2.00 ms",
+            ),
+        ];
+        assert_eq!(found, expected.map(|(s, o, m)| (s, o, m.to_string())));
     }
 }

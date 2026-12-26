@@ -229,6 +229,7 @@ mod tests {
             typed_value: Some(value),
             is_append: false,
             in_binding: None,
+            is_constant: false,
             applies_to: None,
             in_modes: vec![],
             modal_values: Vec::new(),

@@ -713,6 +713,8 @@ pub struct PropertyAssociationItem {
     pub typed_value: Option<PropertyExpr>,
     /// Whether this is an append association (`+=>`).
     pub is_append: bool,
+    /// Whether the value is `constant`: no component around may replace it.
+    pub is_constant: bool,
     /// The classifier named by an `in binding (...)` clause, as written with
     /// whitespace removed; `None` without one. Two associations of a property
     /// in different bindings are not duplicates (#684).

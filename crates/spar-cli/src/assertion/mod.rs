@@ -113,7 +113,27 @@ pub(crate) fn evaluate_assertions(
     assertions: &[Assertion],
     ctx: &EvalContext,
 ) -> Vec<AssertionResult> {
-    assertions.iter().map(|a| evaluate_one(a, ctx)).collect()
+    assertions
+        .iter()
+        .map(|a| not_checked(a, ctx, evaluate_one(a, ctx)))
+        .collect()
+}
+
+/// What an analysis did not check it cannot vouch for: an assertion about its
+/// findings does not pass then (REQ-RTA-PARTITION-NOT-CHECKED-001).
+fn not_checked(a: &Assertion, ctx: &EvalContext, mut result: AssertionResult) -> AssertionResult {
+    let names = analysis_names(&a.check);
+    let open = ctx.diagnostics.iter().find(|d| {
+        matches!(
+            d.data,
+            Some(spar_analysis::DiagnosticData::NotChecked { .. })
+        ) && names.contains(&d.analysis)
+    });
+    if let (crate::verify::Status::Pass, Some(open)) = (result.status, open) {
+        result.status = crate::verify::Status::Undecided;
+        result.detail = open.message.clone();
+    }
+    result
 }
 
 fn evaluate_one(assertion: &Assertion, ctx: &EvalContext) -> AssertionResult {

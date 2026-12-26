@@ -7,7 +7,7 @@
 use std::{fmt, fs, process};
 
 use serde::{Deserialize, Serialize};
-use spar_analysis::{AnalysisDiagnostic, AnalysisRunner, Severity};
+use spar_analysis::{AnalysisDiagnostic, AnalysisRunner, DiagnosticData, Severity};
 
 use crate::assertion::{self, Assertion, AssertionResult};
 
@@ -94,6 +94,9 @@ pub(crate) struct RequirementResult {
 pub(crate) enum Status {
     Pass,
     Fail,
+    /// Nothing speaks against the requirement, but the analysis did not
+    /// check everything. Counts as failed.
+    Undecided,
 }
 
 impl fmt::Display for Status {
@@ -101,6 +104,7 @@ impl fmt::Display for Status {
         match self {
             Status::Pass => write!(f, "PASS"),
             Status::Fail => write!(f, "FAIL"),
+            Status::Undecided => write!(f, "NOT CHECKED"),
         }
     }
 }
@@ -200,13 +204,21 @@ pub(crate) fn evaluate(
             .filter(|d| d.analysis == req.analysis && req.severity.matches(d.severity))
             .collect();
 
-        let status = if matching.len() > req.max_count {
-            Status::Fail
+        let unchecked: Vec<&AnalysisDiagnostic> = diagnostics
+            .iter()
+            .filter(|d| d.analysis == req.analysis)
+            .filter(|d| matches!(d.data, Some(DiagnosticData::NotChecked { .. })))
+            .collect();
+
+        let (status, shown) = if matching.len() > req.max_count {
+            (Status::Fail, &matching)
+        } else if !unchecked.is_empty() {
+            (Status::Undecided, &unchecked)
         } else {
-            Status::Pass
+            (Status::Pass, &matching)
         };
 
-        let evidence: Vec<EvidenceItem> = matching
+        let evidence: Vec<EvidenceItem> = shown
             .iter()
             .map(|d| EvidenceItem {
                 severity: format!("{:?}", d.severity).to_lowercase(),
@@ -227,7 +239,7 @@ pub(crate) fn evaluate(
     }
 
     let passed = results.iter().filter(|r| r.status == Status::Pass).count();
-    let failed = results.iter().filter(|r| r.status == Status::Fail).count();
+    let failed = results.len() - passed;
 
     VerifyReport {
         root: root.to_string(),
@@ -249,6 +261,7 @@ pub(crate) fn print_text_report(report: &VerifyReport) {
             let icon = match result.status {
                 Status::Pass => "\x1b[1;32mPASS\x1b[0m",
                 Status::Fail => "\x1b[1;31mFAIL\x1b[0m",
+                Status::Undecided => "\x1b[1;31mNOT CHECKED\x1b[0m",
             };
             eprintln!(
                 "  [{}] {} - {} (analysis={}, found={}, max={})",
@@ -279,6 +292,7 @@ pub(crate) fn print_text_report(report: &VerifyReport) {
             let icon = match result.status {
                 Status::Pass => "\x1b[1;32mPASS\x1b[0m",
                 Status::Fail => "\x1b[1;31mFAIL\x1b[0m",
+                Status::Undecided => "\x1b[1;31mNOT CHECKED\x1b[0m",
             };
             eprintln!(
                 "  [{}] {} - {} ({})",

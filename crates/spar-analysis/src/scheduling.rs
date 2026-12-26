@@ -175,6 +175,8 @@ impl Analysis for SchedulingAnalysis {
             }
         }
 
+        check_partitions_together(instance, &processor_threads, &groups, &mut diags);
+
         // For each processor, compute utilization and check RMA bound
         for (proc_key, threads) in &processor_threads {
             if proc_key == UNBOUND {
@@ -480,6 +482,8 @@ impl ModalAnalysis for SchedulingAnalysis {
             }
         }
 
+        check_partitions_together(instance, &processor_threads, &groups, &mut diags);
+
         // Run RMA per processor for the threads active in this SOM.
         for (proc_key, threads) in &processor_threads {
             if proc_key == UNBOUND || threads.is_empty() {
@@ -544,6 +548,60 @@ impl ModalAnalysis for SchedulingAnalysis {
         }
 
         diags
+    }
+}
+
+/// The threads of all partitions of one processor share that processor
+/// (REQ-RTA-PARTITION-NOT-CHECKED-001).
+fn check_partitions_together(
+    instance: &SystemInstance,
+    threads: &FxHashMap<String, Vec<ThreadInfo>>,
+    groups: &ProcessorGroups,
+    diags: &mut Vec<AnalysisDiagnostic>,
+) {
+    let is = |c: ComponentInstanceIdx, want| instance.component(c).category == want;
+    // Processor → (load, number of threads, whether a partition is among them)
+    let mut load: std::collections::BTreeMap<ComponentInstanceIdx, (f64, usize, bool)> =
+        std::collections::BTreeMap::new();
+    for (key, threads) in threads {
+        let Some(bound) = groups.resolved(key) else {
+            continue;
+        };
+        // Up through partitions, each by its binding or else its parent.
+        let mut at = Some(bound);
+        for _ in 0..instance.component_count() {
+            let Some(partition) = at.filter(|&c| is(c, ComponentCategory::VirtualProcessor)) else {
+                break;
+            };
+            at = spar_hir_def::overlay::actual_processor_binding_with_overlay(
+                instance, partition, None,
+            )
+            .or(instance.component(partition).parent);
+        }
+        if let Some(processor) = at.filter(|&c| is(c, ComponentCategory::Processor)) {
+            let entry = load.entry(processor).or_default();
+            entry.0 += (threads.iter())
+                .map(|t| t.exec_ps as f64 / t.period_ps as f64)
+                .sum::<f64>();
+            entry.1 += threads.len();
+            entry.2 |= bound != processor;
+        }
+    }
+    for (processor, (load, count, partitions)) in load {
+        if partitions && load > 1.0 + 1e-9 {
+            diags.push(AnalysisDiagnostic {
+                severity: Severity::Error,
+                message: format!(
+                    "processor '{}' is overloaded: utilization {:.1}% by the {count} threads of \
+                     all its partitions (bound is 100%)",
+                    instance.component(processor).name,
+                    load * 100.0,
+                ),
+                path: component_path(instance, processor),
+                analysis: "scheduling".to_string(),
+                data: None,
+            });
+        }
     }
 }
 
@@ -2879,6 +2937,53 @@ mod tests {
             "U > 1.0 should NOT trigger clock drift advisory: {:?}",
             drift
         );
+    }
+
+    // ── partitions ──────────────────────────────────────────────
+
+    #[test]
+    fn all_partitions_of_a_processor_share_its_time() {
+        for (time_a, time_b, on_a, on_b, too_much) in [
+            ("8 ms", "8 ms", "cpu.v1", "cpu.v2", Some("160.0% by the 2")),
+            // One partition is a part of the processor, one is bound to it.
+            ("8 ms", "8 ms", "cpu.v1", "v3", Some("160.0% by the 2")),
+            // One thread in a partition, one beside it.
+            ("8 ms", "3 ms", "cpu.v1", "cpu", Some("110.0% by the 2")),
+            // All of the time, and less.
+            ("9 ms", "1 ms", "cpu.v1", "cpu.v2", None),
+            ("4 ms", "4 ms", "cpu.v1", "cpu.v2", None),
+            // The next billionth is taken for a rounding error.
+            ("10000000010 ps", "1 ms", "cpu.v1", "cpu2", None),
+            (
+                "10000000011 ps",
+                "1 ms",
+                "cpu.v1",
+                "cpu2",
+                Some("100.0% by the 1"),
+            ),
+            // No partition: the check of the processor itself reports it.
+            ("8 ms", "8 ms", "cpu", "cpu", None),
+        ] {
+            let inst = crate::lib_tests::partitioned(time_a, time_b, on_a, on_b);
+            let found: Vec<_> = SchedulingAnalysis
+                .analyze(&inst)
+                .into_iter()
+                .filter(|d| d.message.contains("all its partitions"))
+                .collect();
+            let expected: Vec<_> = (too_much.into_iter())
+                .map(|part| AnalysisDiagnostic {
+                    severity: Severity::Error,
+                    message: format!(
+                        "processor 'cpu' is overloaded: utilization {part} threads of all its \
+                         partitions (bound is 100%)"
+                    ),
+                    path: vec!["S.i".to_string(), "cpu".to_string()],
+                    analysis: "scheduling".to_string(),
+                    data: None,
+                })
+                .collect();
+            assert_eq!(found, expected, "{time_a} on {on_a}, {time_b} on {on_b}");
+        }
     }
 }
 
