@@ -16,7 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::feature_group::{ExpandedFeature, expand_feature_group, expansion_size};
 use crate::item_tree::{
     AccessKind, ArrayDimension, ArraySize, ComponentCategory, ConnectionKind, Direction,
-    FeatureKind, FlowKind,
+    FeatureKind, FlowKind, PropertyExpr,
 };
 use crate::name::{ClassifierRef, Name};
 use crate::properties::{PropertyMap, PropertySource};
@@ -1695,12 +1695,15 @@ fn parse_connection_pattern(value: &str) -> ConnectionPattern {
 /// Compute the number of array elements from array dimensions.
 ///
 /// For non-array items (empty dimensions), returns 1.
-/// For arrays, uses the first dimension's literal size (property constants
-/// are not yet supported and fall back to 1).
+/// For arrays, the size is a number or a property constant that is one. Any
+/// other size, and a second dimension, is reported: the elements spar does not
+/// build would be missing from every analysis (REQ-HIR-NO-LOST-PARTS-001).
+/// `[]`, without a size, is one element.
 ///
 /// STPA-REQ-009: If a dimension evaluates to 0, pushes a diagnostic and
 /// returns 1 as a safe fallback to avoid infinite loops or empty expansions.
 fn array_element_count(
+    scope: &GlobalScope,
     dims: &[ArrayDimension],
     diagnostics: &mut Vec<InstanceDiagnostic>,
     context_name: &Name,
@@ -1708,14 +1711,38 @@ fn array_element_count(
     if dims.is_empty() {
         return 1;
     }
-    let count = dims[0]
-        .size
-        .as_ref()
-        .and_then(|s| match s {
-            ArraySize::Literal(n) => Some(*n),
-            _ => None,
-        })
-        .unwrap_or(1);
+    let mut report = |message| {
+        diagnostics.push(InstanceDiagnostic {
+            message,
+            path: vec![context_name.clone()],
+        });
+    };
+    if dims.len() > 1 {
+        report(format!(
+            "'{context_name}' is an array of {} dimensions, of which spar builds only the \
+             first, so elements are missing; write it with one dimension",
+            dims.len()
+        ));
+    }
+    let count = match &dims[0].size {
+        None => 1,
+        Some(ArraySize::Literal(n)) => *n,
+        Some(ArraySize::PropertyConstant(name)) => {
+            let name = PropertyExpr::Enum(Name::new(&name.to_string()));
+            let value = crate::property_constants::insert_constants(&name, scope, &mut |_| true);
+            match value {
+                Some(PropertyExpr::Integer(n, None)) if n >= 0 => n.unsigned_abs(),
+                _ => {
+                    report(format!(
+                        "the array size {} of '{context_name}' is no number and no constant of \
+                         a loaded property set, so elements are missing",
+                        crate::property_constants::property_text(&name)
+                    ));
+                    1
+                }
+            }
+        }
+    };
 
     if count == 0 {
         diagnostics.push(InstanceDiagnostic {
@@ -2034,8 +2061,12 @@ impl<'a> Builder<'a> {
                 (cat, Some(*loc), res_pkg.clone())
             }
             _ => {
+                let mut message = format!("unresolved implementation: {ref_}");
+                if let Some(full) = self.scope.root_in_a_longer_package(&ref_) {
+                    message.push_str(&format!("; write the whole package name: {full}"));
+                }
                 self.diagnostics.push(InstanceDiagnostic {
-                    message: format!("unresolved implementation: {}", ref_),
+                    message,
                     path: vec![instance_name.clone()],
                 });
                 (ComponentCategory::System, None, from_package.clone())
@@ -2121,7 +2152,12 @@ impl<'a> Builder<'a> {
                 ) in sub_data
                 {
                     // Determine how many instances to create for this subcomponent.
-                    let count = array_element_count(&array_dims, &mut self.diagnostics, &sub_name);
+                    let count = array_element_count(
+                        self.scope,
+                        &array_dims,
+                        &mut self.diagnostics,
+                        &sub_name,
+                    );
                     let is_array = !array_dims.is_empty();
 
                     for array_i in 0..count {
@@ -2168,13 +2204,29 @@ impl<'a> Builder<'a> {
                                         loc,
                                         package: res_pkg,
                                     } => (Some(*loc), res_pkg.clone()),
-                                    _ => (
-                                        None,
-                                        cls_ref
+                                    _ => {
+                                        let package = cls_ref
                                             .package
                                             .clone()
-                                            .unwrap_or_else(|| resolved_package.clone()),
-                                    ),
+                                            .unwrap_or_else(|| resolved_package.clone());
+                                        // A package that is not loaded can
+                                        // hold the type, one that is cannot.
+                                        let loaded = self
+                                            .scope
+                                            .resolve_package_name(&resolved_package, &package);
+                                        if loaded.is_some() && array_i == 0 {
+                                            self.diagnostics.push(InstanceDiagnostic {
+                                                message: format!(
+                                                    "'{sub_name}' is a '{cls_ref}', which is no \
+                                                     classifier of package '{package}', so it was \
+                                                     built empty; for a prototype, name the \
+                                                     classifier it stands for"
+                                                ),
+                                                path: vec![sub_name.clone()],
+                                            });
+                                        }
+                                        (None, package)
+                                    }
                                 };
 
                                 let child_idx = self.components.alloc(ComponentInstance {
@@ -2484,6 +2536,29 @@ impl<'a> Builder<'a> {
         result
     }
 
+    /// `classifier`, written in `package`, for a member of `visited[0]`. If
+    /// that one inherits it from another package, the name gets the package it
+    /// is found in: the inheriting package may have a classifier of the same
+    /// name (REQ-HIR-NO-LOST-PARTS-001).
+    fn named_in(
+        &self,
+        package: &Name,
+        classifier: &Option<ClassifierRef>,
+        visited: &[String],
+    ) -> Option<ClassifierRef> {
+        let mut named = classifier.clone()?;
+        let of = visited.first().and_then(|key| key.rsplit_once("::"));
+        if of.is_some_and(|(of, _)| !of.eq_ignore_ascii_case(package.as_str()))
+            && let ResolvedClassifier::ComponentType { package, .. }
+            | ResolvedClassifier::ComponentImpl { package, .. }
+            | ResolvedClassifier::FeatureGroupType { package, .. } =
+                self.scope.resolve_classifier(package, &named)
+        {
+            named.package = Some(package);
+        }
+        Some(named)
+    }
+
     fn collect_impl_chain_recursive(
         &mut self,
         loc: crate::resolver::ItemLoc,
@@ -2540,7 +2615,7 @@ impl<'a> Builder<'a> {
                 // the refined original and appends the refinement, so it takes
                 // the end position. A refinement naming no classifier keeps the
                 // original's (SubcomponentImpl.getAllClassifier).
-                let mut classifier = sub.classifier.clone();
+                let mut classifier = self.named_in(package, &sub.classifier, visited);
                 if sub.is_refined
                     && let Some(pos) = result
                         .subcomponents
@@ -2716,7 +2791,7 @@ impl<'a> Builder<'a> {
                     feat.name.clone(),
                     feat.kind,
                     feat.direction,
-                    feat.classifier.clone(),
+                    self.named_in(package, &feat.classifier, visited),
                     feat.access_kind,
                     feat.array_dimensions.clone(),
                     (loc.tree, feat.property_associations.clone()),
@@ -3132,7 +3207,8 @@ impl<'a> Builder<'a> {
         for (name, kind, direction, classifier, access_kind, array_dims, (feat_tree, feat_pas)) in
             feat_data
         {
-            let feat_count = array_element_count(&array_dims, &mut self.diagnostics, &name);
+            let feat_count =
+                array_element_count(self.scope, &array_dims, &mut self.diagnostics, &name);
             let feat_is_array = !array_dims.is_empty();
             let data_size_bytes = classifier
                 .as_ref()
@@ -4048,6 +4124,10 @@ mod tests {
         }
     }
 
+    fn no_scope() -> GlobalScope {
+        GlobalScope::from_trees(Vec::<std::sync::Arc<crate::item_tree::ItemTree>>::new())
+    }
+
     // ── array_element_count tests ─────────────────────────────────────
 
     // rivet: verifies REQ-INSTANCE-LIMIT-001
@@ -4130,7 +4210,10 @@ mod tests {
     #[test]
     fn test_array_element_count_empty_dims() {
         let mut diags = Vec::new();
-        assert_eq!(array_element_count(&[], &mut diags, &Name::new("test")), 1);
+        assert_eq!(
+            array_element_count(&no_scope(), &[], &mut diags, &Name::new("test")),
+            1
+        );
         assert!(diags.is_empty());
     }
 
@@ -4141,7 +4224,7 @@ mod tests {
             size: Some(ArraySize::Literal(5)),
         }];
         assert_eq!(
-            array_element_count(&dims, &mut diags, &Name::new("test")),
+            array_element_count(&no_scope(), &dims, &mut diags, &Name::new("test")),
             5
         );
         assert!(diags.is_empty());
@@ -4152,7 +4235,7 @@ mod tests {
         let mut diags = Vec::new();
         let dims = vec![ArrayDimension { size: None }];
         assert_eq!(
-            array_element_count(&dims, &mut diags, &Name::new("test")),
+            array_element_count(&no_scope(), &dims, &mut diags, &Name::new("test")),
             1
         );
         assert!(diags.is_empty());
@@ -4642,7 +4725,10 @@ mod tests {
             size: Some(ArraySize::Literal(0)),
         }];
         // Should return 1 as fallback and emit a diagnostic.
-        assert_eq!(array_element_count(&dims, &mut diags, &Name::new("sub")), 1);
+        assert_eq!(
+            array_element_count(&no_scope(), &dims, &mut diags, &Name::new("sub")),
+            1
+        );
         assert_eq!(diags.len(), 1);
         assert!(diags[0].message.contains("STPA-REQ-009"));
         assert!(diags[0].message.contains("zero"));
@@ -4654,8 +4740,44 @@ mod tests {
         let dims = vec![ArrayDimension {
             size: Some(ArraySize::Literal(3)),
         }];
-        assert_eq!(array_element_count(&dims, &mut diags, &Name::new("sub")), 3);
+        assert_eq!(
+            array_element_count(&no_scope(), &dims, &mut diags, &Name::new("sub")),
+            3
+        );
         assert!(diags.is_empty());
+    }
+
+    /// A constant below zero is no size: it is reported like an unknown one.
+    // rivet: verifies REQ-HIR-NO-LOST-PARTS-001
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn test_array_element_count_property_constant() {
+        let src = "property set K is\n\
+                   Two : constant aadlinteger => 2;\n\
+                   Below : constant aadlinteger => -2;\n\
+                   end K;\n";
+        let db = crate::HirDefDatabase::default();
+        let file = spar_base_db::SourceFile::new(&db, "k.aadl".to_string(), src.to_string());
+        let scope = GlobalScope::from_trees(vec![crate::file_item_tree(&db, file)]);
+        assert_eq!(
+            scope.property_constant("K::Below"),
+            Some(&PropertyExpr::Integer(-2, None))
+        );
+        for (name, count, reported) in [("Two", 2, 0), ("Below", 1, 1), ("Nosuch", 1, 1)] {
+            let mut diags = Vec::new();
+            let dims = [ArrayDimension {
+                size: Some(ArraySize::PropertyConstant(crate::name::PropertyRef {
+                    property_set: Some(Name::new("K")),
+                    property_name: Name::new(name),
+                })),
+            }];
+            let got = array_element_count(&scope, &dims, &mut diags, &Name::new("sub"));
+            assert_eq!((got, diags.len()), (count, reported), "{name}: {diags:?}");
+            assert!(
+                diags.iter().all(|d| d.message.contains("is no number")),
+                "{name}: {diags:?}"
+            );
+        }
     }
 
     // ── STPA-REQ-012: Circular containment detection ──────────────────

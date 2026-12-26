@@ -261,7 +261,7 @@ impl GlobalScope {
                         | crate::item_tree::RenamesKind::FeatureGroup => {
                             // Original is stored as "Pkg::TypeName"; split on "::"
                             let orig_str = ri.original.as_str();
-                            if let Some((pkg_part, type_part)) = orig_str.split_once("::") {
+                            if let Some((pkg_part, type_part)) = orig_str.rsplit_once("::") {
                                 let pkg_name = Name::new(pkg_part.trim());
                                 let type_name = Name::new(type_part.trim());
                                 let alias_key = CiName::new(&ri.alias);
@@ -1068,6 +1068,28 @@ impl GlobalScope {
             .iter()
             .find(|(n, _)| n.as_str().eq_ignore_ascii_case(name))?;
         value.as_ref()
+    }
+
+    /// `Top::Sys::S.i` for a reference `Top::S.i` that names nothing: a
+    /// package name counts with all its parts.
+    pub(crate) fn root_in_a_longer_package(&self, of: &ClassifierRef) -> Option<ClassifierRef> {
+        let short = format!("{}::", of.package.as_ref()?.as_str().to_ascii_lowercase());
+        let mut names = self.package_names();
+        names.sort_by_key(|n| n.as_str());
+        names
+            .into_iter()
+            .filter(|n| n.as_str().to_ascii_lowercase().starts_with(&short))
+            .map(|n| ClassifierRef {
+                package: Some(n.clone()),
+                ..of.clone()
+            })
+            .find(|r| {
+                let from = r.package.as_ref().expect("set above");
+                matches!(
+                    self.resolve_classifier(from, r),
+                    ResolvedClassifier::ComponentImpl { .. }
+                )
+            })
     }
 
     /// Check if a package exists in scope.

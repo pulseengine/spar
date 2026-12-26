@@ -637,12 +637,13 @@ fn fqn(instance: &SystemInstance, idx: ComponentInstanceIdx) -> String {
 /// malformed input rather than calling `process::exit`, so the test
 /// harness can observe the failure shape.
 fn parse_root_ref(s: &str) -> Result<(String, String, String), MovesError> {
-    let parts: Vec<&str> = s.splitn(2, "::").collect();
+    // The package itself may have `::` in its name.
+    let parts: Vec<&str> = s.rsplitn(2, "::").collect();
     if parts.len() != 2 {
         return Err(MovesError::UnknownRoot(s.to_string()));
     }
-    let pkg = parts[0].to_string();
-    let type_impl: Vec<&str> = parts[1].splitn(2, '.').collect();
+    let pkg = parts[1].to_string();
+    let type_impl: Vec<&str> = parts[0].splitn(2, '.').collect();
     if type_impl.len() != 2 {
         return Err(MovesError::UnknownRoot(s.to_string()));
     }
