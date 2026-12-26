@@ -1,0 +1,35 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  bus B
+    properties
+      Communication_Properties::Data_Rate => 1 KBytesps;
+  end B;
+  device A
+    features
+      o : out data port;
+    properties
+      Data_Size => 100 KByte; Period => 1 sec;
+  end A;
+  device D
+    features
+      i : in data port;
+  end D;
+
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      b : bus B;
+      a : device A;
+      a2 : device A;
+      d : device D;
+      d2 : device D;
+
+    connections
+      c : port a.o -> d.i;
+
+    properties
+      Actual_Connection_Binding => (reference (b)) applies to c;
+  end S.i;
+end T;

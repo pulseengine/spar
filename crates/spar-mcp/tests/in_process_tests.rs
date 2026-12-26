@@ -838,3 +838,57 @@ fn enumerate_tool_says_what_is_wrong_with_the_model() {
         }
     }
 }
+
+/// Each tool answers for the readable model and refuses the same model with a
+/// value spar cannot read, naming the property and the value.
+#[test]
+fn every_tool_refuses_a_value_spar_cannot_read() {
+    type Tool = fn(&Value) -> ToolResult;
+    let time = "Compute_Execution_Time => 1 ms .. 2 ms;";
+    let worker = format!("thread Worker\n    properties\n      {time}\n");
+    let mobile = MOBILE_MODEL.replacen("thread Worker\n", &worker, 1);
+    let chain = LATENCY_CHAIN_MODEL.to_string();
+    let tools: [(&str, Tool, &String, Value); 3] = [
+        (
+            "verify",
+            verify::call,
+            &mobile,
+            json!({"root": "Migrate::Sys.Impl", "component": "t1", "target": "cpu2"}),
+        ),
+        (
+            "enumerate",
+            enumerate::call,
+            &mobile,
+            json!({"root": "Migrate::Sys.Impl", "component": "t1"}),
+        ),
+        (
+            "check_chain",
+            check_chain::call,
+            &chain,
+            json!({
+                "root": "LatChain::Sys.Impl",
+                "source_thread": "producer",
+                "sink_thread": "consumer",
+            }),
+        ),
+    ];
+    for (name, tool, good, mut args) in tools {
+        let bad = good.replacen(time, "Compute_Execution_Time => 1 ms .. 2 msx;", 1);
+        assert_ne!(&bad, good, "{name}");
+        for (source, readable) in [(good, true), (&bad, false)] {
+            let path = write_model(&format!("unreadable_{name}_{readable}"), source);
+            args["model"] = json!(path.to_string_lossy());
+            let result = tool(&args);
+            cleanup(&path);
+            if readable {
+                ok_payload(result);
+                continue;
+            }
+            let (code, message) = error_of(result);
+            assert_eq!(code, "BAD_INPUT", "{name}: {message}");
+            for part in ["Compute_Execution_Time", "2 msx'", "expected a time"] {
+                assert!(message.contains(part), "{name}: no {part} in {message}");
+            }
+        }
+    }
+}

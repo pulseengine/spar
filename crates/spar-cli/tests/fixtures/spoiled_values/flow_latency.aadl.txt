@@ -1,0 +1,46 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  processor Cpu
+  end Cpu;
+  thread A
+    features
+      i : in data port; o : out data port;
+    flows
+      f : flow path i -> o;
+    properties
+      Dispatch_Protocol => Periodic; Compute_Execution_Time => 1 ms .. 2 ms; Period => 10 ms;
+  end A;
+  process P
+    features
+      i : in data port; o : out data port;
+    flows
+      f : flow path i -> o;
+  end P;
+  process implementation P.i
+    subcomponents
+      a : thread A;
+    connections
+      x1 : port i -> a.i;
+      x2 : port a.o -> o;
+    flows
+      f : flow path i -> x1 -> a.f -> x2 -> o;
+  end P.i;
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      cpu : processor Cpu;
+      cpu2 : processor Cpu;
+      p : process P.i;
+      q : process P.i;
+    connections
+      c1 : port p.o -> q.i;
+    flows
+      e : end to end flow p.f -> c1 -> q.f { Latency => 0 ms .. 20 ms; };
+    properties
+      Actual_Processor_Binding => (reference (cpu)) applies to p;
+      Actual_Processor_Binding => (reference (cpu2)) applies to q;
+      Transmission_Time => 50 ms;
+  end S.i;
+end T;

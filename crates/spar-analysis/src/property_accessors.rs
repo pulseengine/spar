@@ -16,7 +16,7 @@ use spar_hir_def::property_value::{parse_size_value, parse_time_value};
 // ── Typed-value extraction helpers ────────────────────────────────────
 
 /// Standard AADL time units and their conversion factors to picoseconds.
-const TIME_UNIT_FACTORS: &[(&str, u64)] = &[
+pub(crate) const TIME_UNIT_FACTORS: &[(&str, u64)] = &[
     ("ps", 1),
     ("ns", 1_000),
     ("us", 1_000_000),
@@ -27,7 +27,7 @@ const TIME_UNIT_FACTORS: &[(&str, u64)] = &[
 ];
 
 /// Standard AADL size units and their conversion factors to bits.
-const SIZE_UNIT_FACTORS: &[(&str, u64)] = &[
+pub(crate) const SIZE_UNIT_FACTORS: &[(&str, u64)] = &[
     ("bits", 1),
     ("Bytes", 8),
     ("KByte", 8 * 1024),

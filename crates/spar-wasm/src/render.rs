@@ -153,6 +153,9 @@ pub fn analyze_aadl_from_fs(
 /// `spar analyze` output to the same passes.
 pub fn component_runner() -> spar_analysis::AnalysisRunner {
     let mut runner = spar_analysis::AnalysisRunner::new();
+    runner.register(Box::new(
+        spar_analysis::property_values::PropertyValueAnalysis,
+    ));
     runner.register(Box::new(spar_analysis::connectivity::ConnectivityAnalysis));
     runner.register(Box::new(spar_analysis::hierarchy::HierarchyAnalysis));
     runner.register(Box::new(spar_analysis::completeness::CompletenessAnalysis));

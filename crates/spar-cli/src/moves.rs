@@ -135,6 +135,8 @@ pub enum MovesError {
     UnknownRoot(String),
     /// The model expands to more instances than `--max-instances` allows.
     TooManyInstances(TooManyInstances),
+    /// The model holds property values spar cannot read; the text lists them.
+    UnreadableValues(String),
     /// `--component` does not match any component in the instance.
     UnknownComponent(String),
     /// `--to` does not match any component in the instance.
@@ -183,6 +185,11 @@ impl std::fmt::Display for MovesError {
             MovesError::Io(path, err) => write!(f, "Cannot read {path}: {err}"),
             MovesError::Parse(path, msg) => write!(f, "Parse error in {path}: {msg}"),
             MovesError::TooManyInstances(e) => write!(f, "{e}"),
+            MovesError::UnreadableValues(report) => write!(
+                f,
+                "spar cannot read every property value of the model\n{}",
+                report.trim_end()
+            ),
             MovesError::UnknownRoot(r) => {
                 write!(f, "Root {r} did not instantiate (0 components)")
             }
@@ -692,6 +699,9 @@ fn parse_and_instantiate(
     .map_err(MovesError::TooManyInstances)?;
     if inst.component_count() == 0 {
         return Err(MovesError::UnknownRoot(root.to_string()));
+    }
+    if let Some(report) = spar_analysis::property_values::refusal(&inst) {
+        return Err(MovesError::UnreadableValues(report));
     }
     let source_paths = SourcePathMap::from_trees(&path_pairs);
     Ok((inst, source_paths))

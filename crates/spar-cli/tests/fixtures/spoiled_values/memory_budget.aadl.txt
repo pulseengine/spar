@@ -1,0 +1,37 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  memory Ram
+    properties
+      Memory_Size => 4 KByte;
+  end Ram;
+
+  thread W
+    properties
+      Dispatch_Protocol => Periodic; Period => 100 ms; Compute_Execution_Time => 1 ms;
+      
+  end W;
+  process P
+    properties
+      Code_Size => 3 KByte; Data_Size => 3 KByte;
+  end P;
+  process implementation P.i
+    subcomponents
+      t : thread W;
+
+  end P.i;
+  processor Cpu
+  end Cpu;
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      cpu : processor Cpu;
+      ram : memory Ram;
+      p : process P.i;
+
+    properties
+      Actual_Processor_Binding => (reference (cpu)) applies to p;
+      Actual_Memory_Binding => (reference (ram)) applies to p;
+  end S.i;
+end T;

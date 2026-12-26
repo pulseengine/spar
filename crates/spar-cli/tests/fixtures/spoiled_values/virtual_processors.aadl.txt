@@ -1,0 +1,34 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  virtual processor V
+  end V;
+  processor Cpu
+  end Cpu;
+  processor implementation Cpu.i
+    subcomponents
+      v1 : virtual processor V;
+      v2 : virtual processor V;
+  end Cpu.i;
+  thread W
+    properties
+      Dispatch_Protocol => Periodic; Period => 10 ms; Compute_Execution_Time => 6 ms;
+  end W;
+  process P
+  end P;
+  process implementation P.i
+    subcomponents
+      t : thread W;
+  end P.i;
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      cpu : processor Cpu.i;
+      p1 : process P.i;
+      p2 : process P.i;
+    properties
+      Actual_Processor_Binding => (reference (cpu)) applies to p1;
+      Actual_Processor_Binding => (reference (cpu)) applies to p2;
+  end S.i;
+end T;

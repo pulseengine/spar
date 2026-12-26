@@ -1643,8 +1643,8 @@ fn test_register_all_count() {
     runner.register_all();
     assert_eq!(
         runner.count(),
-        34,
-        "register_all should register all 34 instance-level analyses"
+        35,
+        "register_all should register all 35 instance-level analyses"
     );
 }
 

@@ -39,12 +39,12 @@ public
 end Alloc;
 "#;
 
-fn allocate(name: &str, src: &str) -> String {
+fn run_allocate(name: &str, src: &str) -> std::process::Output {
     let dir = std::env::temp_dir().join(format!("spar-bind-alloc-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, src).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_spar"))
+    Command::new(env!("CARGO_BIN_EXE_spar"))
         .args([
             "allocate",
             "--root",
@@ -52,7 +52,11 @@ fn allocate(name: &str, src: &str) -> String {
             path.to_str().unwrap(),
         ])
         .output()
-        .expect("spar binary runs");
+        .expect("spar binary runs")
+}
+
+fn allocate(name: &str, src: &str) -> String {
+    let out = run_allocate(name, src);
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -77,14 +81,18 @@ fn a_pre_bound_thread_stays_on_the_processor_its_binding_names() {
 
 // rivet: partially-verifies REQ-AADL-BINDING-CONSUMERS-001
 #[test]
-fn a_binding_to_a_missing_processor_is_still_unknown() {
-    // Negative control: `cpu9` does not exist.
-    let text = allocate(
+fn a_binding_to_a_missing_processor_is_refused() {
+    // Negative control: `cpu9` does not exist. The binding is a value spar
+    // cannot read, so there is no allocation, not one without the thread.
+    let out = run_allocate(
         "alloc_missing.aadl",
         &ALLOC.replace("(reference (cpu2))", "(reference (cpu9))"),
     );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(out.stdout.is_empty(), "{out:?}");
     assert!(
-        text.contains("pre-bound to unknown processor 'cpu9'"),
-        "{text}"
+        stderr.contains("there is no 'cpu9' in 'Top.impl'"),
+        "{stderr}"
     );
 }

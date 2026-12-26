@@ -86,12 +86,12 @@ package PowerObj
 public
   processor LowPowerCPU
     properties
-      Spar_Power::Power_Budget => 100 ms;
+      Spar_Power::Power_Budget => 100 mW;
   end LowPowerCPU;
 
   processor HighPowerCPU
     properties
-      Spar_Power::Power_Budget => 5000 ms;
+      Spar_Power::Power_Budget => 5000 mW;
   end HighPowerCPU;
 
   thread Worker
@@ -125,12 +125,12 @@ package WeightObj
 public
   processor LightCPU
     properties
-      Weight_Properties::Weight => 1 ms;
+      Weight_Properties::Weight => 1 g;
   end LightCPU;
 
   processor HeavyCPU
     properties
-      Weight_Properties::Weight => 1000 ms;
+      Weight_Properties::Weight => 1000 g;
   end HeavyCPU;
 
   thread Worker
