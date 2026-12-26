@@ -169,7 +169,8 @@ pub struct PackageScope {
 struct PropertySetInfo {
     name: Name,
     property_names: Vec<Name>,
-    constant_names: Vec<Name>,
+    /// Each property constant with its value.
+    constants: Vec<(Name, Option<PropertyExpr>)>,
 }
 
 /// Global scope containing all packages and property sets.
@@ -295,10 +296,10 @@ impl GlobalScope {
                     PropertySetInfo {
                         name: ps.name.clone(),
                         property_names: ps.property_defs.iter().map(|d| d.name.clone()).collect(),
-                        constant_names: ps
+                        constants: ps
                             .property_constants
                             .iter()
-                            .map(|c| c.name.clone())
+                            .map(|c| (c.name.clone(), c.value.clone()))
                             .collect(),
                     },
                 );
@@ -317,7 +318,7 @@ impl GlobalScope {
                 PropertySetInfo {
                     name: Name::new(set_name),
                     property_names: prop_names.iter().map(|&n| Name::new(n)).collect(),
-                    constant_names: Vec::new(),
+                    constants: Vec::new(),
                 }
             });
         }
@@ -389,10 +390,10 @@ impl GlobalScope {
                                 .iter()
                                 .map(|d| d.name.clone())
                                 .collect(),
-                            constant_names: ps
+                            constants: ps
                                 .property_constants
                                 .iter()
-                                .map(|c| c.name.clone())
+                                .map(|c| (c.name.clone(), c.value.clone()))
                                 .collect(),
                         },
                     );
@@ -1046,7 +1047,7 @@ impl GlobalScope {
         }
 
         // Check property constants
-        for const_name in &ps_info.constant_names {
+        for (const_name, _) in &ps_info.constants {
             if CiName::new(const_name) == prop_key {
                 return ResolvedProperty::PropertyConstant {
                     property_set: ps_info.name.clone(),
@@ -1056,6 +1057,17 @@ impl GlobalScope {
         }
 
         ResolvedProperty::Unresolved
+    }
+
+    /// The value of the property constant `Set::Name`, if a loaded property set
+    /// declares it and gives it one.
+    pub(crate) fn property_constant(&self, qualified: &str) -> Option<&PropertyExpr> {
+        let (set, name) = qualified.split_once("::")?;
+        let constants = &self.property_sets.get(&CiName::from_str(set))?.constants;
+        let (_, value) = constants
+            .iter()
+            .find(|(n, _)| n.as_str().eq_ignore_ascii_case(name))?;
+        value.as_ref()
     }
 
     /// Check if a package exists in scope.

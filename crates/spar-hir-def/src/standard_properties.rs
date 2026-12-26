@@ -744,6 +744,39 @@ pub fn standard_property_type(set_name: &str, property_name: &str) -> Option<&'s
         .map(|&(_, ty)| ty)
 }
 
+/// The declarations `set::name` may mean: the one in that set, or, where the
+/// name needs no set, one in each set that has the name.
+pub fn property_declarations(set: &str, name: &str) -> Vec<StandardProperty> {
+    type ByName = std::collections::HashMap<String, Vec<StandardProperty>>;
+    static BY_NAME: std::sync::OnceLock<ByName> = std::sync::OnceLock::new();
+    let by_name = BY_NAME.get_or_init(|| {
+        let mut by_name = ByName::new();
+        for p in all_standard_properties() {
+            by_name
+                .entry(p.name.to_ascii_lowercase())
+                .or_default()
+                .push(p);
+        }
+        by_name
+    });
+    let Some(found) = by_name.get(&name.to_ascii_lowercase()) else {
+        return Vec::new();
+    };
+    let own = (found.iter()).find(|p| p.property_set.eq_ignore_ascii_case(set));
+    match own {
+        Some(own) => vec![own.clone()],
+        None if set.is_empty() || is_named_without_set(set, name) => found.clone(),
+        None => Vec::new(),
+    }
+}
+
+/// The type of `set::name`, if all its declarations have the same.
+pub(crate) fn declared_type(set: &str, name: &str) -> Option<&'static str> {
+    let found = property_declarations(set, name);
+    let ty = found.first()?.type_description;
+    found.iter().all(|p| p.type_description == ty).then_some(ty)
+}
+
 /// The sets AS5506 predeclares. Their properties may be named without the set.
 const PREDECLARED_SETS: &[&str] = &[
     "Timing_Properties",
@@ -1226,6 +1259,29 @@ mod tests {
         ] {
             assert!(!is_named_without_set(set, name), "{set}::{name}");
         }
+    }
+
+    #[test]
+    fn a_name_means_the_declarations_its_set_allows() {
+        let sets = |set, name| -> Vec<_> {
+            let found = property_declarations(set, name).into_iter();
+            found.map(|p| p.property_set).collect()
+        };
+        assert_eq!(sets("Timing_Properties", "Period"), ["Timing_Properties"]);
+        assert_eq!(sets("", "period"), ["Timing_Properties"]);
+        // Another predeclared set is the same name space, a user's set is not.
+        assert_eq!(sets("Thread_Properties", "Period"), ["Timing_Properties"]);
+        assert_eq!(sets("My_Set", "Period"), [""; 0]);
+        assert_eq!(sets("", "Not_Listed"), [""; 0]);
+        // Two sets have it, with different types.
+        let both = ["Communication_Properties", "Spar_Network"];
+        assert_eq!(sets("", "Output_Rate"), both);
+        assert_eq!(declared_type("", "Output_Rate"), None);
+        assert_eq!(
+            declared_type("Spar_Network", "Output_Rate"),
+            Some("Data_Rate")
+        );
+        assert_eq!(declared_type("", "Period"), Some("Time"));
     }
 
     // rivet: verifies REQ-AADL-PROPERTY-INHERIT-001

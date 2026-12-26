@@ -277,15 +277,13 @@ fn a_signed_range_minimum_keeps_its_sign() {
 
 // rivet: verifies REQ-AADL-PROPERTY-ARITHMETIC-001
 #[test]
-fn a_signed_constant_lowers_as_before_and_is_not_arithmetic() {
-    // A bare `-C` lowered to `Enum(C)` on v0.47.1 (constant values are not
-    // resolved). As a range minimum it was `Opaque("-Max_Lon")` there,
-    // because the sign wrapped the whole range; now it lowers like a bare
-    // signed constant.
+fn a_signed_constant_keeps_its_sign_and_is_not_arithmetic() {
+    // `-C` lowers to the name with its sign, so that instantiation can negate
+    // the constant's value. Without the sign it would read as `C`.
     let got = lowered_range("-Max_Lon .. Max_Lon");
     assert!(
-        got.contains(r#""min": { "Enum": "Max_Lon" }"#),
-        "a signed constant lowers to its name, as a bare one did: {got}"
+        got.contains(r#""min": { "Enum": "-Max_Lon" }"#),
+        "a signed constant lowers to its name with the sign: {got}"
     );
     let lines = analyze("40 ms", "2 ms .. 2 ms", "-Max_Lon .. Max_Lon");
     assert!(

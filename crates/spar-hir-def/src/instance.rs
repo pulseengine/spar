@@ -454,6 +454,12 @@ impl SystemInstance {
             return Err(too_many);
         }
 
+        // Last, because every map has its final values now.
+        builder.insert_property_constants();
+        if builder.is_over_limit() {
+            return Err(too_many);
+        }
+
         let mut instance = SystemInstance {
             root: root_idx,
             components: builder.components,
@@ -2363,7 +2369,7 @@ impl<'a> Builder<'a> {
                             Self::push_property_association(
                                 pa,
                                 idx,
-                                None,
+                                Some(idx),
                                 &mut map,
                                 &mut self.pending_applies_to,
                                 &mut self.copied,
@@ -2395,7 +2401,7 @@ impl<'a> Builder<'a> {
                             Self::push_property_association(
                                 pa,
                                 idx,
-                                None,
+                                Some(idx),
                                 &mut properties,
                                 &mut ignored_applies_to,
                                 &mut self.copied,
@@ -3193,7 +3199,7 @@ impl<'a> Builder<'a> {
                         Self::push_property_association(
                             pa,
                             idx,
-                            None,
+                            Some(idx),
                             &mut map,
                             &mut self.pending_applies_to,
                             &mut self.copied,
@@ -3534,8 +3540,9 @@ impl<'a> Builder<'a> {
     /// `mode_context` is the component whose modes the association's
     /// `in modes` lists name; a modal association records its values against
     /// it (REQ-AADL-MODAL-PROPERTY-VALUES-001). `None` records no modal
-    /// values — connection and flow associations, whose modal values are not
-    /// modelled. A value keeps both its source and its modal binding.
+    /// values. No analysis reads the modal values of a feature, connection or
+    /// flow; they are recorded so that one nobody can read is still reported.
+    /// A value keeps both its source and its modal binding.
     fn push_property_association(
         pa: &crate::item_tree::PropertyAssociationItem,
         owner: ComponentInstanceIdx,
@@ -3750,6 +3757,44 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Post-instantiation pass: put the value of each property constant in the
+    /// place of its name ([`crate::property_constants`]), in every value and
+    /// every modal value of components, features, connections and flows. The
+    /// same for a value that names another property of its element.
+    fn insert_property_constants(&mut self) {
+        let copied = &mut self.copied;
+        let flows = self.end_to_end_flows.iter_mut();
+        let maps = (self.property_maps.values_mut())
+            .chain(self.feature_property_maps.values_mut())
+            .chain(self.connection_property_maps.values_mut())
+            .chain(flows.map(|(_, flow)| &mut flow.properties));
+        for map in maps {
+            for value in map.values_mut() {
+                let Some(expr) = &value.typed_expr else {
+                    continue;
+                };
+                let mut spend = |bytes| {
+                    copied.add(bytes);
+                    !copied.is_over()
+                };
+                let new = crate::property_constants::insert_constants(expr, self.scope, &mut spend);
+                if let Some(new) = new {
+                    value.value = crate::property_constants::property_text(&new);
+                    value.typed_expr = Some(new);
+                    copied.add_property(value);
+                }
+            }
+            map.follow_property_names(&mut |value| {
+                copied.add_property(value);
+                !copied.is_over()
+            });
+            // The caller reports it.
+            if copied.is_over() {
+                return;
+            }
+        }
+    }
+
     /// Resolve a single `applies to` containment path and attach `prop` to the
     /// element it names, or — when it resolves to nothing — keep it on `owner`
     /// and record a diagnostic naming that one path.
@@ -3791,7 +3836,12 @@ impl<'a> Builder<'a> {
                 self.feature_property_maps
                     .entry(feature)
                     .or_default()
-                    .add_from(prop, PropertySource::Contained { declarer: owner });
+                    .add_modal(
+                        prop,
+                        PropertySource::Contained { declarer: owner },
+                        modal,
+                        Some(owner),
+                    );
             }
             AppliesTarget::Connection(connection) => {
                 // Last segment named a connection — store per-connection (#237).
@@ -3800,7 +3850,12 @@ impl<'a> Builder<'a> {
                 self.connection_property_maps
                     .entry(connection)
                     .or_default()
-                    .add_with_reference_context(prop, owner);
+                    .add_modal(
+                        prop,
+                        PropertySource::Contained { declarer: owner },
+                        modal,
+                        Some(owner),
+                    );
             }
             AppliesTarget::Unresolvable => {
                 // Unresolvable path: keep on owner (prior behavior) and
