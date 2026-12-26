@@ -443,7 +443,7 @@ fn parse_power_value(s: &str) -> Option<f64> {
 }
 
 /// Weight units and their conversion factors to kilograms.
-const WEIGHT_UNITS: &[(&str, f64)] = &[
+pub(crate) const WEIGHT_UNITS: &[(&str, f64)] = &[
     ("kg", 1.0),
     ("g", 0.001),
     ("mg", 0.000_001),
@@ -451,7 +451,7 @@ const WEIGHT_UNITS: &[(&str, f64)] = &[
 ];
 
 /// Power units and their conversion factors to milliwatts.
-const POWER_UNITS: &[(&str, f64)] = &[
+pub(crate) const POWER_UNITS: &[(&str, f64)] = &[
     ("kW", 1_000_000.0),
     ("W", 1_000.0),
     ("mW", 1.0),

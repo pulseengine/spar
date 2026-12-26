@@ -120,6 +120,16 @@ fn instantiate_or_exit(
     .unwrap_or_else(|e| die_too_many_instances(e))
 }
 
+/// Exit 1 if the model holds a value spar cannot read. For the commands whose
+/// result says nothing about it: `analyze` reports the same values as errors.
+fn refuse_unreadable_values(verb: &str, inst: &spar_hir_def::instance::SystemInstance) {
+    if let Some(report) = spar_analysis::property_values::refusal(inst) {
+        eprint!("{report}");
+        eprintln!("Cannot {verb}: spar cannot read every property value of the model");
+        process::exit(1);
+    }
+}
+
 /// Take `--max-instances <n>` out of the arguments. It is read here because it
 /// means the same for every command that instantiates a model.
 fn take_max_instances(args: &mut Vec<String>) {
@@ -1277,6 +1287,7 @@ fn cmd_allocate(args: &[String]) {
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
+    refuse_unreadable_values("allocate", &inst);
 
     eprintln!(
         "Instantiated {}::{}.{} ({} components)",
@@ -1602,6 +1613,7 @@ fn cmd_diff(args: &[String]) {
 
     eprintln!("Building base model...");
     let (base_inst, base_diags) = diff::build_model(&base_sources, &root);
+    refuse_unreadable_values("compare with the base", &base_inst);
     eprintln!(
         "  Base: {} components, {} diagnostics",
         base_inst.component_count(),
@@ -1610,6 +1622,7 @@ fn cmd_diff(args: &[String]) {
 
     eprintln!("Building head model...");
     let (head_inst, head_diags) = diff::build_model(&head_sources, &root);
+    refuse_unreadable_values("compare with the head", &head_inst);
     eprintln!(
         "  Head: {} components, {} diagnostics",
         head_inst.component_count(),
@@ -1987,6 +2000,7 @@ fn cmd_emit(args: &[String]) {
             &spar_hir_def::Name::new(&type_name),
             &spar_hir_def::Name::new(&impl_name),
         );
+        refuse_unreadable_values("emit", &inst);
         for diag in &inst.diagnostics {
             eprintln!("warning: {diag:?}");
         }
@@ -2034,6 +2048,7 @@ fn cmd_emit(args: &[String]) {
             &spar_hir_def::Name::new(&type_name),
             &spar_hir_def::Name::new(&impl_name),
         );
+        refuse_unreadable_values("emit", &inst);
         for diag in &inst.diagnostics {
             eprintln!("warning: {diag:?}");
         }
@@ -2090,6 +2105,7 @@ fn cmd_emit(args: &[String]) {
             &spar_hir_def::Name::new(&type_name),
             &spar_hir_def::Name::new(&impl_name),
         );
+        refuse_unreadable_values("emit", &inst);
 
         let result = if format == "constants" {
             spar_codegen::target_gen::emit_constants(&inst, &root)
@@ -2133,6 +2149,7 @@ fn cmd_emit(args: &[String]) {
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
+    refuse_unreadable_values("emit", &inst);
 
     if !inst.diagnostics.is_empty() {
         for diag in &inst.diagnostics {
@@ -2400,6 +2417,7 @@ fn cmd_verify(args: &[String]) {
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
+    refuse_unreadable_values("verify", &inst);
 
     eprintln!(
         "Instantiated {}::{}.{} ({} components)",
@@ -2778,6 +2796,7 @@ fn cmd_codegen(args: &[String]) {
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
+    refuse_unreadable_values("generate code", &inst);
 
     eprintln!(
         "Generating code for {}::{}. ({} components)",

@@ -1,0 +1,52 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  bus Sw
+    properties
+      Spar_Network::Switch_Type => FIFO; Spar_Network::Output_Rate => 1000000 bitsps; Spar_Network::Forwarding_Latency => 5 us .. 200 ms; Spar_Network::WCTT_Budget => 100 ms;
+  end Sw;
+  device Sender
+    features
+      net : requires bus access;
+      o : out data port;
+    flows
+      f : flow source o;
+    properties
+      Spar_Network::Output_Rate => 1000 bitsps; Spar_Network::Queue_Depth => 1;
+  end Sender;
+  device SenderB
+    features
+      net : requires bus access;
+      o : out data port;
+    properties
+      Spar_Network::Output_Rate => 1000 bitsps; Spar_Network::Queue_Depth => 1;
+  end SenderB;
+  device Receiver
+    features
+      net : requires bus access;
+      i : in data port;
+    flows
+      f : flow sink i;
+  end Receiver;
+
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      sw : bus Sw;
+      sw2 : bus Sw;
+      ea : device Sender;
+      eb : device SenderB;
+      es : device Receiver;
+
+    connections
+      ba : bus access sw -> ea.net;
+      bb : bus access sw -> eb.net;
+      bs : bus access sw -> es.net;
+      d1 : port ea.o -> es.i;
+      d2 : port eb.o -> es.i;
+
+    properties
+      Actual_Connection_Binding => (reference (sw)) applies to d1, d2;
+  end S.i;
+end T;

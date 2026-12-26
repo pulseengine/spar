@@ -578,7 +578,7 @@ fn parse_data_rate(s: &str) -> Option<f64> {
 }
 
 /// Data rate units and their conversion factors to bits per second.
-const DATA_RATE_UNITS: &[(&str, f64)] = &[
+pub(crate) const DATA_RATE_UNITS: &[(&str, f64)] = &[
     ("Gbitsps", 1_000_000_000.0),
     ("Mbitsps", 1_000_000.0),
     ("Kbitsps", 1_000.0),

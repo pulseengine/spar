@@ -1,0 +1,43 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  processor Cpu
+    properties
+      Scheduling_Protocol => (RMS);
+
+  end Cpu;
+  thread W
+    properties
+      Dispatch_Protocol => Periodic;
+      Period => 10 ms;
+      Compute_Execution_Time => 6 ms;
+      Dispatch_Jitter => 9 ms;
+  end W;
+  thread U
+    properties
+      Dispatch_Protocol => Periodic;
+      Period => 20 ms; Compute_Execution_Time => 2 ms;
+  end U;
+
+  process P
+  end P;
+  process implementation P.i
+    subcomponents
+      t : thread W;
+      u : thread U;
+
+  end P.i;
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      cpu : processor Cpu;
+      cpu2 : processor Cpu;
+      p : process P.i;
+
+    properties
+      Actual_Processor_Binding => (reference (cpu)) applies to p;
+
+
+  end S.i;
+end T;

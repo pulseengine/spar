@@ -48,6 +48,7 @@ pub mod naming_rules;
 pub mod property_accessors;
 pub mod property_rules;
 pub mod property_set_refs;
+pub mod property_values;
 pub mod resource_budget;
 pub mod rta;
 pub mod scheduling;
@@ -221,6 +222,8 @@ impl AnalysisRunner {
         use weight_power::WeightPowerAnalysis;
         use wrpc_binding::WrpcBindingAnalysis;
 
+        // First: a value nobody can read makes the other results worthless.
+        self.register(Box::new(property_values::PropertyValueAnalysis));
         self.register(Box::new(AiMlAnalysis));
         self.register(Box::new(ConnectivityAnalysis));
         self.register(Box::new(HierarchyAnalysis));
@@ -295,6 +298,8 @@ impl AnalysisRunner {
         use weight_power::WeightPowerAnalysis;
         use wrpc_binding::WrpcBindingAnalysis;
 
+        // First: a value nobody can read makes the other results worthless.
+        self.register(Box::new(property_values::PropertyValueAnalysis));
         self.register(Box::new(AiMlAnalysis));
         self.register(Box::new(ConnectivityAnalysis));
         self.register(Box::new(HierarchyAnalysis));

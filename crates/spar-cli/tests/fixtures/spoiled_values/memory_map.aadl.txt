@@ -1,0 +1,26 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  memory Fl
+    properties
+      Base_Address => 16#08000000#; Memory_Size => 128 KByte;
+  end Fl;
+  memory Ra
+    properties
+      Base_Address => 16#20000000#; Memory_Size => 64 KByte;
+  end Ra;
+  device Ua
+    properties
+      Base_Address => 16#40000000#;
+  end Ua;
+
+  system S
+  end S;
+  system implementation S.i
+    subcomponents
+      flash : memory Fl;
+      ram : memory Ra;
+      uart : device Ua;
+
+  end S.i;
+end T;

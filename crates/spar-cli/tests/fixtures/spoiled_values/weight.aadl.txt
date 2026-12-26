@@ -1,0 +1,22 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  device A
+    properties
+      Physical_Properties::GrossWeight => 12.0 kg;
+  end A;
+  device B
+    properties
+      Physical_Properties::GrossWeight => 1.0 kg;
+  end B;
+
+  system S
+    properties
+      Physical_Properties::WeightLimit => 10.0 kg;
+  end S;
+  system implementation S.i
+    subcomponents
+      a : device A;
+      b : device B;
+  end S.i;
+end T;

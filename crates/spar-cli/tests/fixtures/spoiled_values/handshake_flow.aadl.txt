@@ -1,0 +1,44 @@
+package T
+public
+  with Timing_Properties, Deployment_Properties, Memory_Properties, Thread_Properties, Communication_Properties, Spar_Timing, Spar_Network, Spar_Handshake, Physical_Properties;
+  thread A
+    features
+      i : in data port;
+      o : out data port;
+    flows
+      f : flow path i -> o;
+    properties
+      Compute_Execution_Time => 1 ms .. 2 ms; Period => 10 ms;
+  end A;
+  thread B
+    features
+      i : in data port;
+      o : out data port;
+    flows
+      f : flow path i -> o;
+    properties
+      Compute_Execution_Time => 1 ms .. 2 ms; Period => 10 ms;
+  end B;
+  abstract G
+  end G;
+  processor Cpu
+  end Cpu;
+
+  process S
+  end S;
+  process implementation S.i
+    subcomponents
+      a : thread A;
+      b : thread B;
+      g : abstract G;
+
+    connections
+      c1 : port a.o -> b.i;
+
+    flows
+      e : end to end flow a.f -> c1 -> b.f{ Spar_Handshake::Recovery_Time => 10 ms; Spar_Handshake::Margin => 1 ms; Spar_Handshake::Time_To_Irrecoverable => 20 ms; };
+
+    properties
+      Dispatch_Protocol => Periodic applies to a;
+  end S.i;
+end T;
