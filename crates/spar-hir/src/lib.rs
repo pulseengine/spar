@@ -1171,12 +1171,13 @@ fn format_connected_element(e: &ConnectedElementRef) -> String {
 ///
 /// Returns `(package, type_name, Option<impl_name>)`.
 fn parse_qualified_name(name: &str) -> Option<(String, String, Option<String>)> {
-    let parts: Vec<&str> = name.splitn(2, "::").collect();
+    // The package itself may have `::` in its name.
+    let parts: Vec<&str> = name.rsplitn(2, "::").collect();
     if parts.len() != 2 {
         return None;
     }
-    let pkg = parts[0].to_string();
-    let type_impl: Vec<&str> = parts[1].splitn(2, '.').collect();
+    let pkg = parts[1].to_string();
+    let type_impl: Vec<&str> = parts[0].splitn(2, '.').collect();
     let type_name = type_impl[0].to_string();
     let impl_name = type_impl.get(1).map(|s| s.to_string());
     Some((pkg, type_name, impl_name))

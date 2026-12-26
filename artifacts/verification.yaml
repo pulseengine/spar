@@ -5776,3 +5776,25 @@ artifacts:
         target: REQ-AADL-PROPERTY-ONE-NAME-001
       - type: verifies
         target: REQ-AADL-PROPERTY-ONE-NAME-001
+  - id: TEST-HIR-NO-LOST-PARTS-001
+    type: feature
+    title: Each part of the model is built or is an error
+    status: implemented
+    description: |-
+      crates/spar-cli/tests/no_lost_parts.rs, through spar analyze, by the load of the processor: arrays sized by a number and by a constant, by an unknown name and with two dimensions; a subcomponent typed by a prototype and by a name that does not exist; a type of a package that is not loaded; an inherited process whose name the inheriting package has too; a process of a package whose name has one, two and three parts, in two orders of the packages, in other case, with spaces, and through both kinds of renames; and a root in such a package, whose shortened name is refused with the full one in the message.
+    release: v0.51.2
+    tags: [aadl, instance]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar --test no_lost_parts
+        - run: cargo test -p spar-hir-def --lib array_element_count
+    links:
+      - type: satisfies
+        target: REQ-HIR-NO-LOST-PARTS-001
+      - type: verifies
+        target: REQ-HIR-NO-LOST-PARTS-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-24T10:55:00Z

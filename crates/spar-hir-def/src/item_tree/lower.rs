@@ -67,7 +67,7 @@ fn lower_package(
     diagnostics: &mut Vec<LoweringDiagnostic>,
 ) {
     // Package name is inside a NAME node child
-    let name = match extract_name_text(pkg.syntax()) {
+    let name = match package_name(pkg.syntax()) {
         Some(n) => n,
         None => return,
     };
@@ -126,11 +126,7 @@ fn collect_with_names(with_node: &SyntaxNode, names: &mut Vec<Name>) {
         if child.kind() == SyntaxKind::NAME {
             // For simple names: NAME → IDENT "DataTypes"
             // For dotted names: NAME → IDENT.IDENT "Pkg.Sub"
-            let text = child.text().to_string();
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                names.push(Name::new(trimmed));
-            }
+            names.push(Name::new(&path_text(&child)));
         }
     }
 }
@@ -507,14 +503,14 @@ fn lower_renames_clause(node: &SyntaxNode, tree: &mut ItemTree) -> Option<Rename
         // `alias renames package PkgName;` — look for NAME child
         node.children()
             .find(|c| c.kind() == SyntaxKind::NAME)
-            .map(|n| n.text().to_string().trim().to_string())
+            .map(|n| path_text(&n))
     } else {
         // `alias renames <category> Pkg::Classifier;` or
         // `alias renames feature group Pkg::FGT;`
         // Look for CLASSIFIER_REF child or collect remaining idents
         node.children()
             .find(|c| c.kind() == SyntaxKind::CLASSIFIER_REF)
-            .map(|cr| cr.text().to_string().trim().to_string())
+            .map(|cr| path_text(&cr))
             .or_else(|| {
                 // Fallback: collect text after the keyword(s) before semicolon
                 let mut collecting = false;
@@ -2410,6 +2406,21 @@ fn first_ident_token(node: &SyntaxNode) -> Option<SyntaxToken> {
         .find(|tok| tok.kind() == SyntaxKind::IDENT)
 }
 
+/// The name of a package, all of it: `Lib::Sw` is not `Lib`.
+fn package_name(node: &SyntaxNode) -> Option<Name> {
+    let name = node.children().find(|c| c.kind() == SyntaxKind::NAME)?;
+    Some(Name::new(&path_text(&name)))
+}
+
+/// The text of a name with `::` or `.` in it, without spaces and comments.
+fn path_text(node: &SyntaxNode) -> String {
+    node.children_with_tokens()
+        .filter_map(|it| it.into_token())
+        .filter(|tok| !tok.kind().is_trivia())
+        .map(|tok| tok.text().to_string())
+        .collect()
+}
+
 /// Extract name from a node that may contain the IDENT directly
 /// or via a NAME child node.
 fn extract_name_text(node: &SyntaxNode) -> Option<Name> {
@@ -2524,19 +2535,24 @@ fn extract_array_dimensions(node: &SyntaxNode) -> Vec<ArrayDimension> {
             let size = child
                 .children()
                 .find(|c| c.kind() == SyntaxKind::ARRAY_SIZE)
-                .and_then(|size_node| {
-                    // Try to parse integer literal
-                    for tok in size_node
-                        .children_with_tokens()
-                        .filter_map(|it| it.into_token())
-                    {
-                        if tok.kind() == SyntaxKind::INTEGER_LIT
-                            && let Ok(n) = tok.text().parse::<u64>()
-                        {
-                            return Some(ArraySize::Literal(n));
-                        }
+                .map(|size_node| {
+                    let text: String = size_node.text().to_string();
+                    let text: String = text.split_whitespace().collect();
+                    match text.replace('_', "").parse() {
+                        Ok(n) => ArraySize::Literal(n),
+                        // Not a plain number: the name of a property constant,
+                        // or something that instantiation reports.
+                        Err(_) => ArraySize::PropertyConstant(match text.split_once("::") {
+                            Some((set, name)) => PropertyRef {
+                                property_set: Some(Name::new(set)),
+                                property_name: Name::new(name),
+                            },
+                            None => PropertyRef {
+                                property_set: None,
+                                property_name: Name::new(&text),
+                            },
+                        }),
                     }
-                    None
                 });
             dims.push(ArrayDimension { size });
         }
@@ -2625,48 +2641,33 @@ fn extract_classifier_ref_from_child(node: &SyntaxNode) -> Option<ClassifierRef>
 /// - `Pkg::Name.Impl` → implementation (with package)
 fn parse_classifier_ref_node(node: &SyntaxNode) -> Option<ClassifierRef> {
     let mut idents: Vec<String> = Vec::new();
-    let mut separators: Vec<SyntaxKind> = Vec::new();
+    let mut has_impl = false;
 
     for elem in node.children_with_tokens() {
         if let Some(tok) = elem.as_token() {
             match tok.kind() {
-                SyntaxKind::IDENT => idents.push(tok.text().to_string()),
-                SyntaxKind::COLON_COLON | SyntaxKind::DOT => separators.push(tok.kind()),
-                k if k.is_keyword() => idents.push(tok.text().to_string()),
+                SyntaxKind::DOT => has_impl = true,
+                k if k == SyntaxKind::IDENT || k.is_keyword() => {
+                    idents.push(tok.text().to_string());
+                }
                 _ => {}
             }
         }
     }
 
-    match (idents.len(), separators.as_slice()) {
-        // `Name`
-        (1, []) => Some(ClassifierRef::type_only(Name::new(&idents[0]))),
-        // `Pkg::Name`
-        (2, [SyntaxKind::COLON_COLON]) => Some(ClassifierRef::qualified(
-            Name::new(&idents[0]),
-            Name::new(&idents[1]),
-        )),
-        // `Name.Impl`
-        (2, [SyntaxKind::DOT]) => Some(ClassifierRef::implementation(
-            None,
-            Name::new(&idents[0]),
-            Name::new(&idents[1]),
-        )),
-        // `Pkg::Name.Impl`
-        (3, [SyntaxKind::COLON_COLON, SyntaxKind::DOT]) => Some(ClassifierRef::implementation(
-            Some(Name::new(&idents[0])),
-            Name::new(&idents[1]),
-            Name::new(&idents[2]),
-        )),
-        _ => {
-            // Fallback: treat everything as a single name
-            if !idents.is_empty() {
-                Some(ClassifierRef::type_only(Name::new(&idents[0])))
-            } else {
-                None
-            }
-        }
-    }
+    // `Pkg::Sub::Name.Impl`: what stands before the name is the package.
+    let implementation = if has_impl && idents.len() > 1 {
+        idents.pop()
+    } else {
+        None
+    };
+    let type_name = Name::new(&idents.pop()?);
+    let package = (!idents.is_empty()).then(|| Name::new(&idents.join("::")));
+    Some(ClassifierRef {
+        package,
+        type_name,
+        impl_name: implementation.as_deref().map(Name::new),
+    })
 }
 
 // ── Text fallback parser ──────────────────────────────────────────
@@ -3035,7 +3036,7 @@ fn parse_classifier_ref_text(text: &str) -> Option<ClassifierRef> {
     }
 
     // Check for `Pkg::Type.Impl` or `Pkg::Type` or `Type.Impl` or `Type`
-    if let Some(colon_pos) = text.find("::") {
+    if let Some(colon_pos) = text.rfind("::") {
         let pkg = &text[..colon_pos];
         let rest = &text[colon_pos + 2..];
         if let Some(dot_pos) = rest.find('.') {
@@ -3081,6 +3082,40 @@ mod lowering_diagnostic_tests {
         );
         assert_eq!(parse_aadl_integer("2#1010_1010#"), Some(170));
         assert_eq!(parse_aadl_integer_or_real("16#0800_0000#"), 134_217_728);
+    }
+
+    // rivet: verifies REQ-HIR-NO-LOST-PARTS-001
+    #[test]
+    fn a_classifier_ref_splits_into_package_type_and_implementation() {
+        for (written, package, type_name, impl_name) in [
+            ("T", None, "T", None),
+            ("T.i", None, "T", Some("i")),
+            ("L::T", Some("L"), "T", None),
+            ("L::S::T", Some("L::S"), "T", None),
+            ("L :: S :: T . i", Some("L::S"), "T", Some("i")),
+            // A parse error, but the type is still named.
+            ("T.", None, "T", None),
+        ] {
+            let parsed = parse(&format!(
+                "package P\npublic\n  system S\n  end S;\n  system implementation S.i\n    \
+                 subcomponents\n      x : system {written};\n  end S.i;\nend P;\n"
+            ));
+            let node = parsed
+                .syntax_node()
+                .descendants()
+                .find(|n| n.kind() == SyntaxKind::SUBCOMPONENT)
+                .expect("subcomponent node");
+            let expected = ClassifierRef {
+                package: package.map(Name::new),
+                type_name: Name::new(type_name),
+                impl_name: impl_name.map(Name::new),
+            };
+            assert_eq!(
+                extract_classifier_ref_from_child(&node),
+                Some(expected),
+                "{written}"
+            );
+        }
     }
 
     #[test]

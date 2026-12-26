@@ -636,13 +636,14 @@ pub fn format_sarif(result: &DiffResult, files: &[String]) -> serde_json::Value 
 // ── Helpers ─────────────────────────────────────────────────────────
 
 fn parse_root_ref(s: &str) -> (String, String, String) {
-    let parts: Vec<&str> = s.splitn(2, "::").collect();
+    // The package itself may have `::` in its name.
+    let parts: Vec<&str> = s.rsplitn(2, "::").collect();
     if parts.len() != 2 {
         eprintln!("Invalid root reference: expected Package::Type.Impl, got: {s}");
         process::exit(1);
     }
-    let pkg = parts[0].to_string();
-    let type_impl: Vec<&str> = parts[1].splitn(2, '.').collect();
+    let pkg = parts[1].to_string();
+    let type_impl: Vec<&str> = parts[0].splitn(2, '.').collect();
     if type_impl.len() != 2 {
         eprintln!("Invalid root reference: expected Package::Type.Impl, got: {s}");
         process::exit(1);
