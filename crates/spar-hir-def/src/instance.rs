@@ -8,6 +8,8 @@
 //! The declarative model (types + implementations) is a template;
 //! the instance model is the concrete system being analyzed.
 
+mod names;
+
 use std::cell::Cell;
 
 use la_arena::{Arena, Idx};
@@ -23,6 +25,7 @@ use crate::item_tree::{
 use crate::name::{ClassifierRef, Name};
 use crate::properties::{PropertyMap, PropertySource};
 use crate::resolver::{GlobalScope, ResolvedClassifier};
+use names::put_by_name;
 
 pub type ComponentInstanceIdx = Idx<ComponentInstance>;
 pub type FeatureInstanceIdx = Idx<FeatureInstance>;
@@ -47,7 +50,7 @@ pub struct SystemOperationMode {
 }
 
 /// A fully instantiated AADL system.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SystemInstance {
     pub root: ComponentInstanceIdx,
     pub components: Arena<ComponentInstance>,
@@ -80,7 +83,7 @@ pub struct SystemInstance {
 }
 
 /// A component instance in the flattened hierarchy.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ComponentInstance {
     pub name: Name,
     pub category: ComponentCategory,
@@ -102,7 +105,7 @@ pub struct ComponentInstance {
 }
 
 /// A feature instance.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FeatureInstance {
     pub name: Name,
     pub kind: FeatureKind,
@@ -122,7 +125,7 @@ pub struct FeatureInstance {
 }
 
 /// A connection instance.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ConnectionInstance {
     pub name: Name,
     pub kind: ConnectionKind,
@@ -148,7 +151,7 @@ pub struct ConnectionEnd {
 }
 
 /// A flow instance created from a flow specification in a component type.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FlowInstance {
     pub name: Name,
     pub kind: FlowKind,
@@ -162,10 +165,12 @@ pub struct FlowInstance {
     /// descend from `app.proc_flow` into the threads inside `app`
     /// (REQ-ANALYSIS-FLOW-THREAD-DESCENT-001).
     pub impl_segments: Option<Vec<crate::item_tree::FlowSegment>>,
+    /// Whether the flow specification states a `Latency` of its own.
+    pub states_latency: bool,
 }
 
 /// An end-to-end flow instance from a component implementation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EndToEndFlowInstance {
     pub name: Name,
     /// The component instance that owns this flow.
@@ -202,7 +207,7 @@ impl EndToEndFlowInstance {
 }
 
 /// A mode instance created from a mode declaration in a component type or implementation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ModeInstance {
     pub name: Name,
     pub is_initial: bool,
@@ -210,7 +215,7 @@ pub struct ModeInstance {
 }
 
 /// A mode transition instance created from a mode transition declaration.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ModeTransitionInstance {
     pub name: Option<Name>,
     pub source: Name,
@@ -411,6 +416,8 @@ impl SystemInstance {
             emv2_models: FxHashMap::default(),
             pending_applies_to: Vec::new(),
             refined_origins: FxHashMap::default(),
+            names_checked: FxHashSet::default(),
+            data_sizes: FxHashMap::default(),
             applies_to_fallbacks: FxHashSet::default(),
             constant_values: FxHashSet::default(),
             features_complete: FxHashSet::default(),
@@ -462,6 +469,7 @@ impl SystemInstance {
 
         // Last, because every map has its final values now.
         builder.insert_property_constants();
+        builder.report_unused_associations();
         if builder.is_over_limit() {
             return Err(too_many);
         }
@@ -2003,6 +2011,10 @@ struct Builder<'a> {
     /// reported (#555); a child whose type is a prototype, anonymous, or
     /// unresolved has an empty feature list that proves nothing.
     features_complete: FxHashSet<ComponentInstanceIdx>,
+    /// The declarations whose names were checked, see `names.rs`.
+    names_checked: FxHashSet<(names::Declaration, crate::resolver::ItemLoc)>,
+    /// The size in bytes of each data type asked for so far.
+    data_sizes: FxHashMap<(names::Declaration, crate::resolver::ItemLoc), Option<u64>>,
     /// Set by [`Self::collect_type_chain_features`] when an `extends` link
     /// does not resolve or is circular, so the collected list is partial.
     feature_chain_incomplete: bool,
@@ -2234,23 +2246,6 @@ impl<'a> Builder<'a> {
                                             .package
                                             .clone()
                                             .unwrap_or_else(|| resolved_package.clone());
-                                        // A package that is not loaded can
-                                        // hold the type, one that is cannot.
-                                        let loaded = self
-                                            .scope
-                                            .resolve_package_name(&resolved_package, &package);
-                                        if loaded.is_some() && array_i == 0 {
-                                            self.diagnostics.push(InstanceDiagnostic {
-                                                message: format!(
-                                                    "'{sub_name}' is a '{cls_ref}', which is no \
-                                                     classifier of package '{package}', so it was \
-                                                     built empty; for a prototype, name the \
-                                                     classifier it stands for"
-                                                ),
-                                                path: vec![sub_name.clone()],
-                                                not_checked: false,
-                                            });
-                                        }
                                         (None, package)
                                     }
                                 };
@@ -2567,10 +2562,10 @@ impl<'a> Builder<'a> {
         result
     }
 
-    /// `classifier`, written in `package`, for a member of `visited[0]`. If
-    /// that one inherits it from another package, the name gets the package it
-    /// is found in: the inheriting package may have a classifier of the same
-    /// name (REQ-HIR-NO-LOST-PARTS-001).
+    /// `classifier`, written in `package`, for a member of `visited[0]`: with
+    /// the name it is declared with, and with its package unless that is the
+    /// one of `visited[0]` (REQ-HIR-NO-LOST-PARTS-001). So a name without a
+    /// package is always one of the component's own package.
     fn named_in(
         &self,
         package: &Name,
@@ -2578,14 +2573,16 @@ impl<'a> Builder<'a> {
         visited: &[String],
     ) -> Option<ClassifierRef> {
         let mut named = classifier.clone()?;
+        let resolved = self.scope.resolve_classifier(package, &named);
+        let Some((declared, found_in)) = self.declared_name(&resolved) else {
+            return Some(named);
+        };
+        if !named.type_name.eq_ci(&declared) {
+            named.type_name = declared;
+        }
         let of = visited.first().and_then(|key| key.rsplit_once("::"));
-        if of.is_some_and(|(of, _)| !of.eq_ignore_ascii_case(package.as_str()))
-            && let ResolvedClassifier::ComponentType { package, .. }
-            | ResolvedClassifier::ComponentImpl { package, .. }
-            | ResolvedClassifier::FeatureGroupType { package, .. } =
-                self.scope.resolve_classifier(package, &named)
-        {
-            named.package = Some(package);
+        if of.is_some_and(|(of, _)| !of.eq_ignore_ascii_case(found_in.as_str())) {
+            named.package = Some(found_in);
         }
         Some(named)
     }
@@ -2611,6 +2608,8 @@ impl<'a> Builder<'a> {
             return;
         }
         visited.push(key);
+
+        self.check_impl_names(loc, package);
 
         // Walk parent first (grandparent → parent → self)
         if let Some(ext_ref) = &ci.extends.clone() {
@@ -2648,6 +2647,7 @@ impl<'a> Builder<'a> {
                 // the end position. A refinement naming no classifier keeps the
                 // original's (SubcomponentImpl.getAllClassifier).
                 let mut classifier = self.named_in(package, &sub.classifier, visited);
+                let mut array_dimensions = sub.array_dimensions.clone();
                 if sub.is_refined
                     && let Some(pos) = result
                         .subcomponents
@@ -2657,6 +2657,9 @@ impl<'a> Builder<'a> {
                     let refined_away = result.subcomponents.remove(pos);
                     if classifier.is_none() {
                         classifier = refined_away.2.clone();
+                    }
+                    if array_dimensions.is_empty() {
+                        array_dimensions = refined_away.5;
                     }
                     let mut origins = self
                         .refined_origins
@@ -2672,7 +2675,7 @@ impl<'a> Builder<'a> {
                     classifier,
                     loc.tree,
                     sub_idx,
-                    sub.array_dimensions.clone(),
+                    array_dimensions,
                     sub.in_modes.clone(),
                 ));
             }
@@ -2799,6 +2802,8 @@ impl<'a> Builder<'a> {
             return Vec::new();
         }
         visited.push(key);
+
+        self.check_type_names(loc, package);
 
         // Collect parent features first (if extends)
         let mut all_features = Vec::new();
@@ -3235,39 +3240,96 @@ impl<'a> Builder<'a> {
     }
 
     fn resolve_data_size_bytes(
-        &self,
+        &mut self,
         from_package: &Name,
         classifier: &ClassifierRef,
     ) -> Option<u64> {
         let resolved = self.scope.resolve_classifier(from_package, classifier);
-        let loc = match &resolved {
-            ResolvedClassifier::ComponentType { loc, .. } => *loc,
+        let (at, props, name) = match &resolved {
+            ResolvedClassifier::ComponentType { loc, package } => {
+                let ct = self.scope.get_component_type(*loc)?;
+                if ct.category != ComponentCategory::Data {
+                    return None;
+                }
+                let at = (names::Declaration::Type, *loc);
+                let name = format!("{package}::{}", ct.name);
+                (at, self.collect_type_chain_properties(*loc, package), name)
+            }
+            ResolvedClassifier::ComponentImpl { loc, package } => {
+                let ci = self.scope.get_component_impl(*loc)?;
+                if ci.category != ComponentCategory::Data {
+                    return None;
+                }
+                let of_type = ClassifierRef::qualified(package.clone(), ci.type_name.clone());
+                let mut props = match self.scope.resolve_classifier(package, &of_type) {
+                    ResolvedClassifier::ComponentType { loc, package } => {
+                        self.collect_type_chain_properties(loc, &package)
+                    }
+                    _ => Vec::new(),
+                };
+                props.extend(self.collect_impl_chain_properties(*loc, package));
+                let at = (names::Declaration::Implementation, *loc);
+                (
+                    at,
+                    props,
+                    format!("{package}::{}.{}", ci.type_name, ci.impl_name),
+                )
+            }
             _ => return None,
         };
-        let ct = self.scope.get_component_type(loc)?;
-        if ct.category != ComponentCategory::Data {
-            return None;
+        if let Some(&known) = self.data_sizes.get(&at) {
+            return known;
         }
-        let tree = self.scope.tree(loc.tree)?;
-        for &pa_idx in &ct.property_associations {
-            let pa = &tree.property_associations[pa_idx];
-            if pa
-                .name
-                .property_name
-                .as_str()
-                .eq_ignore_ascii_case("Data_Size")
-                || pa
-                    .name
-                    .property_name
-                    .as_str()
-                    .eq_ignore_ascii_case("Source_Data_Size")
-            {
-                // parse_size_value returns BITS ("8 Bytes" -> 64).
-                let bits = crate::property_value::parse_size_value(&pa.value)?;
-                return Some(bits / 8);
+        let size = self.declared_data_size(&props);
+        let size = size.unwrap_or_else(|(problem, not_checked)| {
+            self.diagnostics.push(InstanceDiagnostic {
+                message: format!("the size of data type '{name}' is not known: {problem}"),
+                path: vec![Name::new(&name)],
+                not_checked,
+            });
+            None
+        });
+        self.data_sizes.insert(at, size);
+        size
+    }
+
+    /// The bytes that the associations of a data type give, the last one of a
+    /// property counting; or why they cannot be read, and whether that is
+    /// something spar does not do rather than something wrong.
+    fn declared_data_size(
+        &self,
+        props: &[(usize, crate::item_tree::PropertyAssociationIdx, String)],
+    ) -> Result<Option<u64>, (String, bool)> {
+        let mut found = Vec::new();
+        for name in ["Data_Size", "Source_Data_Size"] {
+            let key = PropertyMap::key("Memory_Properties", name);
+            let mut own = props.iter().filter_map(|(tree, pa, _)| {
+                let pa = &self.scope.tree(*tree)?.property_associations[*pa];
+                let applies = pa.applies_to.as_deref().unwrap_or_default();
+                (applies.trim().is_empty() && PropertyMap::key_of(&pa.name) == key).then_some(pa)
+            });
+            let Some(pa) = own.next_back() else { continue };
+            if !pa.modal_values.is_empty() || pa.in_binding.is_some() {
+                let problem =
+                    format!("spar reads one value of '{name}', for all modes and bindings");
+                return Err((problem, true));
             }
+            let unread = || (format!("spar cannot read '{name} => {}'", pa.value), false);
+            let expr = pa.typed_value.as_ref().ok_or_else(unread)?;
+            let constant =
+                crate::property_constants::insert_constants(expr, self.scope, &mut |_| true);
+            let bits = crate::property_value::size_in_bits(constant.as_ref().unwrap_or(expr));
+            // Part of a byte takes a whole one.
+            found.push(bits.ok_or_else(unread)?.div_ceil(8));
         }
-        None
+        match found[..] {
+            [size, other] if size != other => Err((
+                "'Data_Size' and 'Source_Data_Size' give two different ones".to_string(),
+                false,
+            )),
+            [size, ..] => Ok(Some(size)),
+            [] => Ok(None),
+        }
     }
 
     /// Project the classifier's EMV2 subclause models (type ∪ impl, direct only)
@@ -3324,47 +3386,49 @@ impl<'a> Builder<'a> {
         let feat_data = self.collect_type_chain_features(loc, type_package, &mut visited);
         let chain_complete = !self.feature_chain_incomplete;
 
-        let Some(ct) = self.scope.get_component_type(loc) else {
-            return;
-        };
         if chain_complete {
             self.features_complete.insert(idx);
         }
 
-        let flow_data: Vec<_> = ct
-            .flow_specs
-            .iter()
-            .filter_map(|&flow_idx| {
-                let tree = self.scope.tree(loc.tree)?;
-                let flow_spec = &tree.flow_specs[flow_idx];
-                Some((flow_spec.name.clone(), flow_spec.kind))
-            })
-            .collect();
-
-        let mode_data: Vec<_> = ct
-            .modes
-            .iter()
-            .filter_map(|&mode_idx| {
-                let tree = self.scope.tree(loc.tree)?;
-                let mode = &tree.modes[mode_idx];
-                Some((mode.name.clone(), mode.is_initial))
-            })
-            .collect();
-
-        let mt_data: Vec<_> = ct
-            .mode_transitions
-            .iter()
-            .filter_map(|&mt_idx| {
-                let tree = self.scope.tree(loc.tree)?;
-                let mt = &tree.mode_transitions[mt_idx];
-                Some((
+        // Those of the parents first; one declared again replaces the parent's.
+        let mut flow_data: Vec<(Name, (FlowKind, bool))> = Vec::new();
+        let mut mode_data: Vec<(Name, bool)> = Vec::new();
+        let mut mt_data = Vec::new();
+        for (loc, _) in self.type_chain(loc, type_package) {
+            let (Some(ct), Some(tree)) = (
+                self.scope.get_component_type(loc),
+                self.scope.tree(loc.tree),
+            ) else {
+                continue;
+            };
+            for &flow in &ct.flow_specs {
+                let flow = &tree.flow_specs[flow];
+                let mut stated = flow.property_associations.iter();
+                let latency = stated.any(|&pa| {
+                    let name = &tree.property_associations[pa].name;
+                    let set = name.property_set.as_ref();
+                    name.property_name.as_str().eq_ignore_ascii_case("Latency")
+                        && set.is_none_or(|set| {
+                            set.as_str()
+                                .eq_ignore_ascii_case("Communication_Properties")
+                        })
+                });
+                put_by_name(&mut flow_data, flow.name.clone(), (flow.kind, latency));
+            }
+            for &mode in &ct.modes {
+                let mode = &tree.modes[mode];
+                put_by_name(&mut mode_data, mode.name.clone(), mode.is_initial);
+            }
+            mt_data.extend(ct.mode_transitions.iter().map(|&mt| {
+                let mt = &tree.mode_transitions[mt];
+                (
                     mt.name.clone(),
                     mt.source.clone(),
                     mt.destination.clone(),
                     mt.triggers.clone(),
-                ))
-            })
-            .collect();
+                )
+            }));
+        }
 
         // Instantiate features
         let mut feat_indices = Vec::new();
@@ -3457,12 +3521,13 @@ impl<'a> Builder<'a> {
 
         // Instantiate flow specs
         let mut flow_indices = Vec::new();
-        for (name, kind) in flow_data {
+        for (name, (kind, states_latency)) in flow_data {
             let fi = self.flow_instances.alloc(FlowInstance {
                 name,
                 kind,
                 owner: idx,
                 impl_segments: None,
+                states_latency,
             });
             flow_indices.push(fi);
         }
@@ -3500,96 +3565,42 @@ impl<'a> Builder<'a> {
 
     /// Collect property associations from a component type's extends chain.
     ///
-    /// Walks the chain from the root ancestor to the given type, returning
-    /// `(tree_idx, PropertyAssociationIdx, declaring classifier)` triples in
-    /// inheritance order (grandparent first, self last) so that later values
-    /// override earlier. The classifier is `Pkg::Type`, the one that wrote the
-    /// association (REQ-AADL-PROPERTY-PROVENANCE-001).
+    /// Returns `(tree_idx, PropertyAssociationIdx, declaring classifier)`
+    /// triples in inheritance order (grandparent first, self last) so that
+    /// later values override earlier. The classifier is `Pkg::Type`, the one
+    /// that wrote the association (REQ-AADL-PROPERTY-PROVENANCE-001).
     fn collect_type_chain_properties(
         &self,
         loc: crate::resolver::ItemLoc,
         package: &Name,
-        visited: &mut Vec<String>,
     ) -> Vec<(usize, crate::item_tree::PropertyAssociationIdx, String)> {
         let mut result = Vec::new();
-
-        let ct = match self.scope.get_component_type(loc) {
-            Some(ct) => ct,
-            None => return result,
-        };
-
-        // Check for extends and recurse into parent first (so parent props come first)
-        if let Some(parent_ref) = &ct.extends {
-            let parent_key = format!("{}", parent_ref);
-            if !visited.contains(&parent_key) {
-                visited.push(parent_key);
-                let resolved = self.scope.resolve_classifier(package, parent_ref);
-                if let ResolvedClassifier::ComponentType {
-                    loc: parent_loc,
-                    package: parent_pkg,
-                } = resolved
-                {
-                    let parent_props =
-                        self.collect_type_chain_properties(parent_loc, &parent_pkg, visited);
-                    result.extend(parent_props);
-                }
+        for (loc, package) in self.type_chain(loc, package) {
+            if let Some(ct) = self.scope.get_component_type(loc) {
+                let classifier = format!("{package}::{}", ct.name);
+                let own = ct.property_associations.iter();
+                result.extend(own.map(|&pa| (loc.tree, pa, classifier.clone())));
             }
         }
-
-        // Then append own properties (override parent)
-        // Re-fetch the type since we can't hold the borrow across the recursive call
-        if let Some(ct) = self.scope.get_component_type(loc) {
-            let classifier = format!("{package}::{}", ct.name);
-            for &pa_idx in &ct.property_associations {
-                result.push((loc.tree, pa_idx, classifier.clone()));
-            }
-        }
-
         result
     }
 
     /// Collect property associations from a component impl's extends chain.
     ///
-    /// Same inheritance-order semantics as [`collect_type_chain_properties`].
+    /// Same inheritance-order semantics as [`Self::collect_type_chain_properties`].
     fn collect_impl_chain_properties(
         &self,
         loc: crate::resolver::ItemLoc,
         package: &Name,
-        visited: &mut Vec<String>,
     ) -> Vec<(usize, crate::item_tree::PropertyAssociationIdx, String)> {
         let mut result = Vec::new();
-
-        let ci = match self.scope.get_component_impl(loc) {
-            Some(ci) => ci,
-            None => return result,
-        };
-
-        // Check for extends and recurse into parent first (so parent props come first)
-        if let Some(parent_ref) = &ci.extends {
-            let parent_key = format!("{}", parent_ref);
-            if !visited.contains(&parent_key) {
-                visited.push(parent_key);
-                let resolved = self.scope.resolve_classifier(package, parent_ref);
-                if let ResolvedClassifier::ComponentImpl {
-                    loc: parent_loc,
-                    package: parent_pkg,
-                } = resolved
-                {
-                    let parent_props =
-                        self.collect_impl_chain_properties(parent_loc, &parent_pkg, visited);
-                    result.extend(parent_props);
-                }
+        for (loc, package) in self.impl_chain(loc, package) {
+            if let Some(ci) = self.scope.get_component_impl(loc) {
+                let classifier = format!("{package}::{}.{}", ci.type_name, ci.impl_name);
+                let own = ci.property_associations.iter();
+                result.extend(own.map(|&pa| (loc.tree, pa, classifier.clone())));
             }
         }
-
-        // Then append own properties (override parent)
-        if let Some(ci) = self.scope.get_component_impl(loc) {
-            let classifier = format!("{package}::{}.{}", ci.type_name, ci.impl_name);
-            for &pa_idx in &ci.property_associations {
-                result.push((loc.tree, pa_idx, classifier.clone()));
-            }
-        }
-
         result
     }
 
@@ -3606,9 +3617,7 @@ impl<'a> Builder<'a> {
 
         // 1. Type-level properties (walking the extends chain)
         if let Some(loc) = type_loc {
-            let mut visited = Vec::new();
-            let type_props =
-                self.collect_type_chain_properties(loc, resolved_package, &mut visited);
+            let type_props = self.collect_type_chain_properties(loc, resolved_package);
             for (tree_idx, pa_idx, classifier) in type_props {
                 if let Some(tree) = self.scope.tree(tree_idx) {
                     let pa = &tree.property_associations[pa_idx];
@@ -3627,9 +3636,7 @@ impl<'a> Builder<'a> {
 
         // 2. Implementation-level properties (walking the extends chain, override type)
         if let Some(loc) = impl_loc {
-            let mut visited = Vec::new();
-            let impl_props =
-                self.collect_impl_chain_properties(loc, resolved_package, &mut visited);
+            let impl_props = self.collect_impl_chain_properties(loc, resolved_package);
             for (tree_idx, pa_idx, classifier) in impl_props {
                 if let Some(tree) = self.scope.tree(tree_idx) {
                     let pa = &tree.property_associations[pa_idx];
@@ -3724,8 +3731,7 @@ impl<'a> Builder<'a> {
         let type_ref = ClassifierRef::qualified(package.clone(), type_name.clone());
         let type_resolved = self.scope.resolve_classifier(package, &type_ref);
         if let ResolvedClassifier::ComponentType { loc, .. } = &type_resolved {
-            let mut visited = Vec::new();
-            let type_props = self.collect_type_chain_properties(*loc, package, &mut visited);
+            let type_props = self.collect_type_chain_properties(*loc, package);
             for (tree_idx, pa_idx, classifier) in type_props {
                 if let Some(tree) = self.scope.tree(tree_idx) {
                     let pa = &tree.property_associations[pa_idx];
@@ -3824,7 +3830,7 @@ impl<'a> Builder<'a> {
                 copied.add(path.len());
                 pending.push((owner, path.to_string(), prop, modal, pa.is_constant));
             }
-            _ => map.add_modal(prop, source, modal, None),
+            _ => map.add_association(pa, prop, source, modal),
         }
     }
 
@@ -4012,6 +4018,57 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Say which associations were not used, or not in full.
+    fn report_unused_associations(&mut self) {
+        let in_component = |idx: ComponentInstanceIdx, last: Option<&Name>| {
+            let mut path = vec![self.components[idx].name.clone()];
+            let mut at = self.components[idx].parent;
+            while let Some(parent) = at {
+                path.push(self.components[parent].name.clone());
+                at = self.components[parent].parent;
+            }
+            path.reverse();
+            path.extend(last.cloned());
+            path
+        };
+        let mut found = Vec::new();
+        for (&idx, map) in &self.property_maps {
+            found.extend(
+                map.unused
+                    .iter()
+                    .map(|u| (in_component(idx, None), u.clone())),
+            );
+        }
+        for (&idx, map) in &self.feature_property_maps {
+            let f = &self.features[idx];
+            let path = || in_component(f.owner, Some(&f.name));
+            found.extend(map.unused.iter().map(|u| (path(), u.clone())));
+        }
+        for (&idx, map) in &self.connection_property_maps {
+            let c = &self.connections[idx];
+            let path = || in_component(c.owner, Some(&c.name));
+            found.extend(map.unused.iter().map(|u| (path(), u.clone())));
+        }
+        for (_, flow) in self.end_to_end_flows.iter() {
+            let path = || in_component(flow.owner, Some(&flow.name));
+            found.extend(flow.properties.unused.iter().map(|u| (path(), u.clone())));
+        }
+        let mut found: Vec<_> = (found.into_iter())
+            .map(|(path, unused)| InstanceDiagnostic {
+                message: format!("property '{}': {}", unused.name, unused.reason),
+                path,
+                not_checked: unused.not_checked,
+            })
+            .collect();
+        // The maps have no order.
+        found.sort_by_key(|d| {
+            let path: Vec<String> = d.path.iter().map(Name::to_string).collect();
+            (path, d.message.clone())
+        });
+        found.dedup_by(|a, b| a.path == b.path && a.message == b.message);
+        self.diagnostics.extend(found);
+    }
+
     /// Post-instantiation pass: put the value of each property constant in the
     /// place of its name ([`crate::property_constants`]), in every value and
     /// every modal value of components, features, connections and flows. The
@@ -4095,7 +4152,13 @@ impl<'a> Builder<'a> {
         let key = PropertyMap::key_of(&prop.name);
         if to != AppliesTarget::Unresolvable {
             let at = (to, key.clone());
-            if self.constant_values.contains(&at) {
+            let map = match to {
+                AppliesTarget::Component(c) => self.property_maps.get(&c),
+                AppliesTarget::Feature(f) => self.feature_property_maps.get(&f),
+                AppliesTarget::Connection(c) => self.connection_property_maps.get(&c),
+                AppliesTarget::Unresolvable => None,
+            };
+            if self.constant_values.contains(&at) || map.is_some_and(|m| m.is_constant(&key)) {
                 self.diagnostics.push(InstanceDiagnostic {
                     message: format!(
                         "'{}' of '{path}' is constant further in, so this value was not used",
@@ -8510,5 +8573,164 @@ end R;
             "{:?}",
             inst.diagnostics
         );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn the_size_of_a_data_type_is_read_or_said_to_be_unknown() {
+        let impl_5 = "properties\n Data_Size => 5 Bytes;";
+        for (of_type, of_impl, classifier, size, problem) in [
+            // Another property alone gives no size.
+            ("", "", "D", None, None),
+            ("Data_Size => 3 Bytes;", "", "D", Some(3), None),
+            ("Data_Size => 9 bits;", "", "D", Some(2), None),
+            // An implementation has the size of its type, or its own.
+            ("Data_Size => 3 Bytes;", "", "D.i", Some(3), None),
+            ("Data_Size => 3 Bytes;", impl_5, "D.i", Some(5), None),
+            // `D.j` extends `D.i`.
+            ("Data_Size => 3 Bytes;", impl_5, "D.j", Some(5), None),
+            (
+                "Data_Size => 4 Bytes; Source_Data_Size => 4 Bytes;",
+                "",
+                "D",
+                Some(4),
+                None,
+            ),
+            (
+                "Data_Size => 4 Bytes; Source_Data_Size => 5 Bytes;",
+                "",
+                "D",
+                None,
+                Some("'Data_Size' and 'Source_Data_Size' give two different ones"),
+            ),
+            (
+                "Data_Size => 4 Bytes in modes (m);",
+                "",
+                "D",
+                None,
+                Some("spar reads one value of 'Data_Size', for all modes and bindings"),
+            ),
+        ] {
+            let src = format!(
+                "package P
+public
+  data D
+    properties
+      {of_type}
+      Data_Model::Data_Representation => Integer;
+  end D;
+  data implementation D.i
+    {of_impl}
+  end D.i;
+  data implementation D.j extends D.i
+  end D.j;
+  system S
+    features
+      o : out data port {classifier};
+  end S;
+  system implementation S.i
+  end S.i;
+end P;
+"
+            );
+            let inst = instantiate_aadl(&src, "P", "S", "i");
+            let (_, port) = inst.features.iter().next().expect("the port");
+            assert_eq!(port.data_size_bytes, size, "{src}");
+            let found = inst.diagnostics.iter().map(|d| d.message.clone());
+            let found: Vec<String> = found.filter(|m| m.contains("the size of")).collect();
+            let expected: Vec<String> = (problem.iter())
+                .map(|p| format!("the size of data type 'P::D' is not known: {p}"))
+                .collect();
+            assert_eq!(found, expected, "{src}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn a_flow_specification_states_a_latency_of_its_own_or_not() {
+        let src = "package P
+public
+  system S
+    features
+      o : out data port;
+    flows
+      plain : flow source o { Latency => 1 ms .. 2 ms; };
+      with_set : flow source o { Communication_Properties::Latency => 1 ms .. 2 ms; };
+      other_set : flow source o { My_Set::Latency => 1 ms .. 2 ms; };
+      other_name : flow source o { Period => 1 ms; };
+      nothing : flow source o;
+  end S;
+  system implementation S.i
+  end S.i;
+end P;
+";
+        let inst = instantiate_aadl(src, "P", "S", "i");
+        let flows = inst.flow_instances.iter();
+        let flows: Vec<_> = flows
+            .map(|(_, f)| (f.name.as_str(), f.states_latency))
+            .collect();
+        assert_eq!(
+            flows,
+            [
+                ("plain", true),
+                ("with_set", true),
+                ("other_set", false),
+                ("other_name", false),
+                ("nothing", false),
+            ]
+        );
+    }
+
+    /// Each value that a constant one keeps out is reported, once for one
+    /// property of one component.
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn a_value_after_a_constant_one_is_not_used_and_reported() {
+        let src = "package P
+public
+  thread T
+    properties
+      Period => constant 10 ms;
+      Deadline => constant 9 ms;
+  end T;
+  process Q
+  end Q;
+  process implementation Q.i
+    subcomponents
+      a : thread T { Period => 20 ms; Period => 30 ms; Deadline => 8 ms; };
+      b : thread T { Period => 20 ms; };
+    properties
+      Period => 5 ms applies to a;
+  end Q.i;
+end P;
+";
+        let inst = instantiate_aadl(src, "P", "Q", "i");
+        let path = |d: &InstanceDiagnostic| {
+            let names: Vec<_> = d.path.iter().map(Name::as_str).collect();
+            names.join("/")
+        };
+        let found = inst.diagnostics.iter();
+        let found: Vec<_> = found
+            .filter(|d| d.message.contains("constant"))
+            .map(|d| (path(d), d.message.as_str(), d.not_checked))
+            .collect();
+        let later = "it is constant where it is declared first, so a later value was not used";
+        let (period, deadline) = (
+            format!("property 'Period': {later}"),
+            format!("property 'Deadline': {later}"),
+        );
+        let outer = "'Period' of 'a' is constant further in, so this value was not used";
+        assert_eq!(
+            found,
+            [
+                ("Q.i".to_string(), outer, false),
+                ("Q.i/a".to_string(), deadline.as_str(), false),
+                ("Q.i/a".to_string(), period.as_str(), false),
+                ("Q.i/b".to_string(), period.as_str(), false),
+            ]
+        );
+        let a = inst.properties_for(by_path(&inst, "Q.i/a"));
+        assert_eq!(a.get("", "Period"), Some("10 ms"));
+        assert_eq!(a.get("", "Deadline"), Some("9 ms"));
     }
 }

@@ -10,7 +10,7 @@
 
 use spar_hir_def::instance::{ComponentInstanceIdx, FeatureInstance, SystemInstance};
 use spar_hir_def::item_tree::{ConnectionKind, FeatureKind};
-use spar_hir_def::name::Name;
+use spar_hir_def::name::{ClassifierRef, Name};
 
 use crate::{Analysis, AnalysisDiagnostic, Severity, component_path};
 
@@ -52,6 +52,7 @@ impl Analysis for ClassifierMatchAnalysis {
                 // Check classifier matching for port-like connections
                 if conn.kind == ConnectionKind::Port || conn.kind == ConnectionKind::Feature {
                     check_port_classifier_match(
+                        instance,
                         &conn.name,
                         src_feat,
                         dst_feat,
@@ -73,6 +74,7 @@ impl Analysis for ClassifierMatchAnalysis {
                 // Check access connection classifier + provides/requires compatibility
                 if conn.kind == ConnectionKind::Access {
                     check_access_match(
+                        instance,
                         &conn.name,
                         src_feat,
                         dst_feat,
@@ -95,7 +97,9 @@ impl Analysis for ClassifierMatchAnalysis {
 /// For DataPort, EventDataPort, and Parameter features: if both endpoints
 /// have classifiers, they must reference the same data type (case-insensitive).
 /// If only one has a classifier, emit an info-level diagnostic.
+#[allow(clippy::too_many_arguments)]
 fn check_port_classifier_match(
+    instance: &SystemInstance,
     conn_name: &Name,
     src_feat: &FeatureInstance,
     dst_feat: &FeatureInstance,
@@ -119,13 +123,27 @@ fn check_port_classifier_match(
     match (&src_feat.classifier, &dst_feat.classifier) {
         (Some(src_cls), Some(dst_cls)) => {
             // Both have classifiers — compare type names case-insensitively
-            if !classifiers_match(src_cls, dst_cls) {
+            let package = |f: &FeatureInstance| &instance.component(f.owner).package;
+            let (src, dst) = ((src_cls, package(src_feat)), (dst_cls, package(dst_feat)));
+            if !classifiers_match(src, dst) {
+                // `D` and `D`, each of its own package, would not say what is wrong.
+                let alike = src_cls
+                    .to_string()
+                    .eq_ignore_ascii_case(&dst_cls.to_string());
+                let named = |(cls, package): (&ClassifierRef, &Name)| match alike {
+                    true => format!("{package}::{cls}"),
+                    false => cls.to_string(),
+                };
                 diags.push(AnalysisDiagnostic {
                     severity: Severity::Error,
                     message: format!(
                         "connection '{}': source feature '{}' has classifier '{}' but \
                          destination feature '{}' has classifier '{}' — data types must match",
-                        conn_name, src_name, src_cls, dst_name, dst_cls
+                        conn_name,
+                        src_name,
+                        named(src),
+                        dst_name,
+                        named(dst)
                     ),
                     path: path.to_vec(),
                     analysis: "classifier_match".to_string(),
@@ -178,6 +196,7 @@ fn check_port_classifier_match(
 ///     `provides` ✓ or both `requires` ✓).
 #[allow(clippy::too_many_arguments)]
 fn check_access_match(
+    instance: &SystemInstance,
     conn_name: &Name,
     src_feat: &FeatureInstance,
     dst_feat: &FeatureInstance,
@@ -204,7 +223,8 @@ fn check_access_match(
     // Check classifier matching (same logic as ports)
     match (&src_feat.classifier, &dst_feat.classifier) {
         (Some(src_cls), Some(dst_cls)) => {
-            if !classifiers_match(src_cls, dst_cls) {
+            let package = |f: &FeatureInstance| &instance.component(f.owner).package;
+            if !classifiers_match((src_cls, package(src_feat)), (dst_cls, package(dst_feat))) {
                 diags.push(AnalysisDiagnostic {
                     severity: Severity::Error,
                     message: format!(
@@ -289,26 +309,19 @@ fn check_access_match(
     }
 }
 
-/// Compare two classifier references for type-level equality.
+/// Compare two classifier references for type-level equality: the same type
+/// name of the same package, in any letter case.
 ///
-/// Two classifiers match if their type names match (case-insensitive),
-/// and if both have package qualifiers, those must also match.
+/// Each comes with the package of the component that has the feature. The
+/// instance model leaves out the package of a name only if it is that one, so
+/// two types of one name in two packages are told apart.
 fn classifiers_match(
-    a: &spar_hir_def::name::ClassifierRef,
-    b: &spar_hir_def::name::ClassifierRef,
+    (a, a_in): (&ClassifierRef, &Name),
+    (b, b_in): (&ClassifierRef, &Name),
 ) -> bool {
-    // Type names must match
-    if !a.type_name.eq_ci(&b.type_name) {
-        return false;
-    }
-
-    // If both have package qualifiers, those must match too
-    match (&a.package, &b.package) {
-        (Some(pa), Some(pb)) => pa.eq_ci(pb),
-        // If only one has a package qualifier, we treat it as a match
-        // (the unqualified reference might resolve to the same package).
-        _ => true,
-    }
+    let package_a = a.package.as_ref().unwrap_or(a_in);
+    let package_b = b.package.as_ref().unwrap_or(b_in);
+    a.type_name.eq_ci(&b.type_name) && package_a.eq_ci(package_b)
 }
 
 /// Find a feature instance by resolving a connection endpoint.
@@ -1283,55 +1296,61 @@ mod tests {
 
     #[test]
     fn classifiers_match_both_packages_same() {
+        let here = Name::new("Pkg");
         let a = ClassifierRef::qualified(Name::new("DataTypes"), Name::new("Sensor"));
         let b = ClassifierRef::qualified(Name::new("DataTypes"), Name::new("Sensor"));
-        assert!(classifiers_match(&a, &b));
+        assert!(classifiers_match((&a, &here), (&b, &here)));
     }
 
     #[test]
     fn classifiers_match_both_packages_different() {
+        let here = Name::new("Pkg");
         let a = ClassifierRef::qualified(Name::new("PkgA"), Name::new("Sensor"));
         let b = ClassifierRef::qualified(Name::new("PkgB"), Name::new("Sensor"));
         assert!(
-            !classifiers_match(&a, &b),
+            !classifiers_match((&a, &here), (&b, &here)),
             "different package qualifiers should NOT match"
         );
     }
 
     #[test]
     fn classifiers_match_one_unqualified() {
-        // One has package, other doesn't → treated as match
+        let here = Name::new("Pkg");
+        // Without a package it is a name of the component's own one
         let a = ClassifierRef::qualified(Name::new("Pkg"), Name::new("Sensor"));
         let b = ClassifierRef::type_only(Name::new("Sensor"));
         assert!(
-            classifiers_match(&a, &b),
+            classifiers_match((&a, &here), (&b, &here)),
             "one unqualified should still match"
         );
     }
 
     #[test]
     fn classifiers_match_neither_qualified() {
+        let here = Name::new("Pkg");
         let a = ClassifierRef::type_only(Name::new("Sensor"));
         let b = ClassifierRef::type_only(Name::new("Sensor"));
-        assert!(classifiers_match(&a, &b));
+        assert!(classifiers_match((&a, &here), (&b, &here)));
     }
 
     #[test]
     fn classifiers_match_type_names_different() {
+        let here = Name::new("Pkg");
         let a = ClassifierRef::qualified(Name::new("Pkg"), Name::new("TypeA"));
         let b = ClassifierRef::qualified(Name::new("Pkg"), Name::new("TypeB"));
         assert!(
-            !classifiers_match(&a, &b),
+            !classifiers_match((&a, &here), (&b, &here)),
             "different type names should NOT match"
         );
     }
 
     #[test]
     fn classifiers_match_type_names_case_insensitive() {
+        let here = Name::new("Pkg");
         let a = ClassifierRef::qualified(Name::new("Pkg"), Name::new("SENSOR"));
         let b = ClassifierRef::qualified(Name::new("pkg"), Name::new("sensor"));
         assert!(
-            classifiers_match(&a, &b),
+            classifiers_match((&a, &here), (&b, &here)),
             "case-insensitive type and package names should match"
         );
     }

@@ -457,6 +457,7 @@ mod tests {
                 kind,
                 owner,
                 impl_segments: None,
+                states_latency: false,
             });
             self.components[owner].flows.push(idx);
         }

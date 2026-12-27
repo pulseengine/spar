@@ -151,9 +151,9 @@ fn analyze_reports_it_as_an_error() {
 }
 
 #[test]
-fn a_model_with_a_size_of_more_than_64_bits_is_analysed() {
+fn a_size_of_more_than_64_bits_is_an_error() {
     let dir = Dir::new("size");
-    for size in ["4 Bytes", "3000000 TByte"] {
+    for (size, code) in [("4 Bytes", 0), ("3000000 TByte", 1)] {
         let data = format!("data D\nproperties\nData_Size => {size};\nend D;\nend T;");
         let more = "end W;\nthread V\nfeatures\no : out data port D;\nend V;\n";
         let text = model("10 ms")
@@ -164,6 +164,8 @@ fn a_model_with_a_size_of_more_than_64_bits_is_analysed() {
         std::fs::write(dir.0.join("good/m.aadl"), text).unwrap();
         let out = dir.spar("analyze --root T::S.i MODEL", "good");
         let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
-        assert!(said.contains("Analysis complete"), "{size}: {said}");
+        assert_eq!(out.status.code(), Some(code), "{size}: {said}");
+        let names_it = said.contains("cannot read 'Data_Size => 3000000 TByte'");
+        assert_eq!(names_it, code == 1, "{size}: {said}");
     }
 }

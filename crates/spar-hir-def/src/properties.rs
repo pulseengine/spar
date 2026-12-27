@@ -122,6 +122,19 @@ pub struct PropertyMap {
     /// Absent for every non-modal value, so a model without modal values has
     /// an empty table and every query reads exactly what it read before.
     modal: FxHashMap<(CiName, CiName), ModalBinding>,
+    /// The keys whose value is `constant`: no later association replaces it.
+    constant: rustc_hash::FxHashSet<(CiName, CiName)>,
+    /// Associations that were not used, or not in full, each with the reason.
+    pub(crate) unused: Vec<Unused>,
+}
+
+/// An association spar did not use as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unused {
+    pub name: PropertyRef,
+    pub reason: &'static str,
+    /// The value is used, but not everything the association says of it.
+    pub not_checked: bool,
 }
 
 /// One value of a modal property association and the modes it applies in.
@@ -276,6 +289,52 @@ impl PropertyMap {
         if assigns && let Some(binding) = modal {
             self.modal.insert(key, binding);
         }
+    }
+
+    /// Add what an association without `applies to` gives, unless the value
+    /// that is there is `constant`.
+    pub(crate) fn add_association(
+        &mut self,
+        association: &crate::item_tree::PropertyAssociationItem,
+        prop: PropertyValue,
+        source: PropertySource,
+        modal: Option<ModalBinding>,
+    ) {
+        let key = Self::key_of(&prop.name);
+        let mut unused = |reason, not_checked| {
+            self.unused.push(Unused {
+                name: prop.name.clone(),
+                reason,
+                not_checked,
+            })
+        };
+        if association.in_binding.is_some() {
+            unused(
+                "spar did not check in which binding it has this value",
+                true,
+            );
+        }
+        if self.constant.contains(&key) {
+            unused(
+                "it is constant where it is declared first, so a later value was not used",
+                false,
+            );
+            return;
+        }
+        self.add_modal(prop, source, modal, None);
+        if association.is_constant {
+            self.constant.insert(key);
+        }
+    }
+
+    pub(crate) fn is_constant(&self, key: &(CiName, CiName)) -> bool {
+        self.constant.contains(key)
+    }
+
+    /// The components whose modes decide a value of this map, with the names
+    /// of the properties.
+    pub fn modal_values(&self) -> impl Iterator<Item = (&(CiName, CiName), &ModalBinding)> {
+        self.modal.iter()
     }
 
     /// Whether any value in this map came from a modal association.
@@ -764,6 +823,8 @@ mod tests {
         );
         map.add(make_prop(None, "Deadline", "5 ms", false));
         assert!(map.has_modal_values());
+        let modal = map.modal_values().map(|(k, b)| (k.clone(), b.mode_context));
+        assert_eq!(modal.collect::<Vec<_>>(), [(key("", "Period"), idx(7))]);
         // The non-modal reading is the first value.
         assert_eq!(map.get("", "Period"), Some("10 ms"));
 

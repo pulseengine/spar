@@ -323,6 +323,21 @@ pub fn whole_number(value: f64) -> Option<u64> {
     (value >= 0.0 && value < u64::MAX as f64).then_some(value as u64)
 }
 
+/// A size in bits: a whole number with a unit.
+pub(crate) fn size_in_bits(expr: &PropertyExpr) -> Option<u64> {
+    let (value, unit) = match expr {
+        PropertyExpr::Integer(value, Some(unit)) => (*value, unit),
+        PropertyExpr::UnitValue(inner, unit) => match inner.as_ref() {
+            PropertyExpr::Integer(value, None) => (*value, unit),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut units = SIZE_UNITS.iter();
+    let (_, factor) = units.find(|(name, _)| name.eq_ignore_ascii_case(unit.as_str()))?;
+    u64::try_from(value).ok()?.checked_mul(*factor)
+}
+
 /// Parse a size value string like "256 KByte" into bits.
 ///
 /// Returns `None` if the string can't be parsed.
@@ -639,6 +654,24 @@ mod tests {
             (f64::NAN, None),
         ] {
             assert_eq!(whole_number(value), whole, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_size_in_bits_is_a_whole_number_with_a_unit() {
+        let number = |v, unit: Option<&str>| PropertyExpr::Integer(v, unit.map(Name::new));
+        let with_unit = |inner, unit| PropertyExpr::UnitValue(Box::new(inner), Name::new(unit));
+        for (expr, bits) in [
+            (number(3, Some("Bytes")), Some(24)),
+            (number(3, Some("bytes")), Some(24)),
+            (with_unit(number(2, None), "KByte"), Some(16_384)),
+            (number(3, None), None),
+            (number(-3, Some("Bytes")), None),
+            (number(3, Some("ms")), None),
+            (with_unit(number(2, Some("Bytes")), "KByte"), None),
+            (number(i64::MAX, Some("TByte")), None),
+        ] {
+            assert_eq!(size_in_bits(&expr), bits, "{expr:?}");
         }
     }
 

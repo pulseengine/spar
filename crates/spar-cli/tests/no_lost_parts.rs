@@ -138,7 +138,7 @@ fn a_part_of_an_unknown_type_is_an_error() {
     };
     let (ok, text) = analyze("proto", &model("w", "system F.i (w => process P.i)"));
     assert!(
-        !ok && text.contains("built empty; for a prototype"),
+        !ok && text.contains("which is a prototype, so it was built without"),
         "{text}"
     );
     let (ok, text) = analyze("typo", &model("PP", "system F.i"));
