@@ -15,6 +15,7 @@ use crate::assertion::{self, Assertion, AssertionResult};
 
 /// Top-level requirements file.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RequirementsFile {
     #[serde(default)]
     pub requirement: Vec<Requirement>,
@@ -24,6 +25,7 @@ pub(crate) struct RequirementsFile {
 
 /// A single requirement entry from the TOML file.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Requirement {
     /// Unique requirement identifier, e.g. `"REQ-LATENCY-001"`.
     pub id: String,
@@ -162,6 +164,26 @@ fn known_analyses() -> Vec<String> {
 /// Exit 1 if a requirement or an assertion names an analysis spar does not
 /// have. Such a name matches no diagnostic, so "none found" would be a PASS.
 pub(crate) fn refuse_unknown_analyses(file: &RequirementsFile) {
+    let is_severity = |s: &String| {
+        let known = ["error", "warning", "info"];
+        known.iter().any(|k| k.eq_ignore_ascii_case(s))
+    };
+    let mut wrong = false;
+    for a in &file.assertion {
+        for s in assertion::severities(&a.check) {
+            if !is_severity(&s) {
+                eprintln!(
+                    "error: assertion '{}' names an unknown severity '{s}' (error, warning, info)",
+                    a.id
+                );
+                wrong = true;
+            }
+        }
+    }
+    if wrong {
+        process::exit(1);
+    }
+
     let known = known_analyses();
     let requirements = file
         .requirement

@@ -49,6 +49,7 @@ use parser::ParseResult;
 
 /// A single assertion entry from the TOML file.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Assertion {
     /// Unique assertion identifier, e.g. `"ASSERT-TIMING-001"`.
     pub id: String,
@@ -106,6 +107,11 @@ fn cached_parse(input: &str) -> ParseResult {
 /// The names an assertion's `check` passes to `analysis('...')`.
 pub(crate) fn analysis_names(check: &str) -> Vec<String> {
     eval::analysis_names(&cached_parse(check).syntax_node())
+}
+
+/// The values an assertion's `check` compares `severity` with.
+pub(crate) fn severities(check: &str) -> Vec<String> {
+    eval::severities(&cached_parse(check).syntax_node())
 }
 
 /// Evaluate a list of assertions against an instance model and diagnostics.
@@ -1345,5 +1351,101 @@ check = "components.count()"
     fn eval_count_neq() {
         assert_bool("components.where(category == 'thread').count() != 3", true);
         assert_bool("components.where(category == 'thread').count() != 2", false);
+    }
+
+    // ── `connected` and `severity` ─────────────────────────────────────
+
+    /// `connected` asks for a connection that ends at this component or port,
+    /// not for one somewhere near it.
+    #[test]
+    fn connected_means_a_connection_ends_here() {
+        let mut inst = make_test_instance();
+        let root = inst.root;
+        // The root's own port `go`, written in another case at the connection.
+        let port = |name: &str| FeatureInstance {
+            name: Name::new(name),
+            kind: FeatureKind::EventPort,
+            direction: Some(Direction::In),
+            owner: root,
+            classifier: None,
+            access_kind: None,
+            array_index: None,
+            data_size_bytes: None,
+        };
+        let ports = ["go", "idle"].map(|name| inst.features.alloc(port(name)));
+        inst.components[root].features = ports.to_vec();
+        let c2 = inst.connections.alloc(ConnectionInstance {
+            name: Name::new("c2"),
+            kind: ConnectionKind::Port,
+            is_bidirectional: false,
+            owner: root,
+            src: Some(ConnectionEnd {
+                subcomponent: None,
+                feature: Name::new("GO"),
+            }),
+            dst: None,
+            in_modes: Vec::new(),
+        });
+        inst.components[root].connections.push(c2);
+
+        let ctx = EvalContext {
+            instance: &inst,
+            diagnostics: &[],
+        };
+        for (check, expected) in [
+            // Both threads and the root; nothing ends at the processor.
+            ("components.where(connected).count()", 3),
+            (
+                "components.where(category == 'system' and connected).count()",
+                1,
+            ),
+            (
+                "components.where(category == 'thread' and connected).count()",
+                2,
+            ),
+            (
+                "components.where(category == 'processor' and connected).count()",
+                0,
+            ),
+            // `go`, not `idle`; `sensor_out` and `cmd_in`, not `status_out`.
+            (
+                "components.where(category == 'system').features.where(connected).count()",
+                1,
+            ),
+            (
+                "components.where(category == 'thread').features.where(connected).count()",
+                2,
+            ),
+            (
+                "components.features.where(kind == 'event_port' and connected).count()",
+                1,
+            ),
+        ] {
+            match eval_check(check, &ctx).unwrap() {
+                Value::Count(n) => assert_eq!(n, expected, "{check}"),
+                other => panic!("{check}: expected Count, got {other:?}"),
+            }
+        }
+    }
+
+    /// Only what `severity` is compared with, in the order it is written.
+    #[test]
+    fn severities_are_the_values_severity_is_compared_with() {
+        for (check, expected) in [
+            (
+                "analysis('rta').none(severity == 'eror' or not (severity == 'Info'))",
+                vec!["eror", "Info"],
+            ),
+            (
+                "analysis('rta').none(message.contains('error') and severity == 'error')",
+                vec!["error"],
+            ),
+            (
+                "components.where(category == 'thread').any(connected)",
+                vec![],
+            ),
+        ] {
+            assert_eq!(severities(check), expected, "{check}");
+        }
     }
 }

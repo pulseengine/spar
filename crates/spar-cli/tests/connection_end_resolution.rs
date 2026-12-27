@@ -244,7 +244,7 @@ fn a_subcomponent_end_naming_a_missing_feature_is_an_error_for_every_kind() {
     // `instance` reports it on the same channel as an unresolved subcomponent.
     let (_code, _out, err) = run(&["instance", "--root", ROOT, path.to_str().unwrap()]);
     assert!(
-        err.contains("warning: connection 'c2': destination 'd.zzz': subcomponent 'd'"),
+        err.contains("error: connection 'c2': destination 'd.zzz': subcomponent 'd'"),
         "instance must print the dangling end:\n{err}"
     );
 }

@@ -71,16 +71,7 @@ pub fn render_aadl_from_fs(root: &str, highlight: &[String]) -> Result<String, R
         .map_err(|e| RenderError::NoRoot(format!("cannot instantiate {root}: {e}")))?
         .ok_or_else(|| RenderError::NoRoot(format!("cannot instantiate {}", root)))?;
 
-    if instance
-        .diagnostics()
-        .iter()
-        .any(|d| d.contains("Unresolved"))
-    {
-        return Err(RenderError::NoRoot(format!(
-            "root {} has unresolved components",
-            root
-        )));
-    }
+    refuse_incomplete(root, instance.inner())?;
 
     let render_opts = spar_render::RenderOptions {
         interactive: true,
@@ -132,17 +123,6 @@ pub fn analyze_aadl_from_fs(
         .map_err(|e| RenderError::NoRoot(format!("cannot instantiate {root}: {e}")))?
         .ok_or_else(|| RenderError::NoRoot(format!("cannot instantiate {}", root)))?;
 
-    if instance
-        .diagnostics()
-        .iter()
-        .any(|d| d.contains("Unresolved"))
-    {
-        return Err(RenderError::NoRoot(format!(
-            "root {} has unresolved components",
-            root
-        )));
-    }
-
     Ok(component_runner().run_all(instance.inner()))
 }
 
@@ -191,6 +171,20 @@ pub fn component_runner() -> spar_analysis::AnalysisRunner {
     runner
 }
 
+/// No picture and no result for a model with a part missing or with a value
+/// spar cannot read (REQ-CLI-NO-RESULT-FOR-INCOMPLETE-MODEL-001).
+fn refuse_incomplete(
+    root: &str,
+    instance: &spar_hir_def::instance::SystemInstance,
+) -> Result<(), RenderError> {
+    match spar_analysis::refusal::refusal(instance) {
+        Some(report) => Err(RenderError::NoRoot(format!(
+            "spar cannot build or read all of '{root}':\n{report}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Parse AADL source, instantiate the given root, and render to SVG.
 ///
 /// `source` is the raw AADL text.  `root` is a qualified name such as
@@ -204,15 +198,7 @@ pub fn render_aadl(source: &str, root: &str, highlight: &[String]) -> Result<Str
         .map_err(|e| RenderError::NoRoot(format!("cannot instantiate {root}: {e}")))?
         .ok_or_else(|| RenderError::NoRoot(format!("cannot instantiate '{root}'")))?;
 
-    // If the root could not be resolved, the instance will contain diagnostics
-    // about unresolved implementations. Treat that as a NoRoot error.
-    let diags = instance.diagnostics();
-    if !diags.is_empty() && diags.iter().any(|d| d.contains("unresolved")) {
-        return Err(RenderError::NoRoot(format!(
-            "cannot resolve root '{root}': {}",
-            diags[0]
-        )));
-    }
+    refuse_incomplete(root, instance.inner())?;
 
     let render_opts = spar_render::RenderOptions {
         interactive: true,
@@ -255,5 +241,21 @@ mod tests {
         let source = "package Pkg\npublic\n  system S\n  end S;\nend Pkg;";
         let result = render_aadl(source, "Pkg::Nonexistent.Impl", &[]);
         assert!(result.is_err());
+    }
+
+    /// No picture of a model with a part missing or a value spar cannot read.
+    #[test]
+    fn render_refuses_an_incomplete_model() {
+        for (part, period, named) in [("Nope", "10 ms", "Nope"), ("P", "10 msx", "Period")] {
+            let source = format!(
+                "package Pkg\npublic\n  system S\n  end S;\n  system implementation S.I\n    subcomponents\n      sub1: process {part};\n  end S.I;\n  process P\n    properties\n      Period => {period};\n  end P;\nend Pkg;"
+            );
+            let error = render_aadl(&source, "Pkg::S.I", &[])
+                .unwrap_err()
+                .to_string();
+            let refused = "root not found: spar cannot build or read all of 'Pkg::S.I':\nerror: ";
+            assert!(error.starts_with(refused), "{error}");
+            assert!(error.contains(named), "no {named} in {error}");
+        }
     }
 }

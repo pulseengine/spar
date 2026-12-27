@@ -171,6 +171,15 @@ pub(crate) fn analysis_names(root: &SyntaxNode) -> Vec<String> {
         .collect()
 }
 
+/// Every value that a parsed expression compares `severity` with.
+pub(crate) fn severities(root: &SyntaxNode) -> Vec<String> {
+    root.descendants()
+        .filter(|n| n.kind() == ExprSyntaxKind::COMPARE_EXPR)
+        .map(|n| parse_compare(&n))
+        .filter_map(|(field, value)| (field == "severity").then_some(value))
+        .collect()
+}
+
 /// Evaluate a source expression: `components` or `analysis('name')`.
 fn eval_source(node: &SyntaxNode, ctx: &EvalContext) -> Result<Value, EvalError> {
     match node.kind() {
@@ -481,14 +490,7 @@ fn eval_component_predicate(
         ExprSyntaxKind::IDENT_EXPR => {
             let text = node_text(node);
             match text.as_str() {
-                "connected" => {
-                    let comp = ctx.instance.component(idx);
-                    !comp.connections.is_empty()
-                        || comp
-                            .parent
-                            .map(|p| !ctx.instance.component(p).connections.is_empty())
-                            .unwrap_or(false)
-                }
+                "connected" => is_connected(ctx, idx, None),
                 _ => false,
             }
         }
@@ -562,34 +564,8 @@ fn eval_feature_predicate(
             let text = node_text(node);
             match text.as_str() {
                 "connected" => {
-                    let comp = ctx.instance.component(comp_idx);
-                    let owner_has_conns = !comp.connections.is_empty();
-                    let parent_has_conns = comp
-                        .parent
-                        .map(|p| !ctx.instance.component(p).connections.is_empty())
-                        .unwrap_or(false);
-
-                    let feat = &ctx.instance.features[feat_idx];
-                    let feat_name = feat.name.as_str();
-
-                    let specifically_connected =
-                        ctx.instance.connections.iter().any(|(_, conn)| {
-                            let src_match = conn
-                                .src
-                                .as_ref()
-                                .map(|e| e.feature.as_str() == feat_name)
-                                .unwrap_or(false);
-                            let dst_match = conn
-                                .dst
-                                .as_ref()
-                                .map(|e| e.feature.as_str() == feat_name)
-                                .unwrap_or(false);
-                            (src_match || dst_match)
-                                && (conn.owner == comp_idx
-                                    || comp.parent.map(|p| p == conn.owner).unwrap_or(false))
-                        });
-
-                    specifically_connected || (owner_has_conns || parent_has_conns)
+                    let feature = ctx.instance.features[feat_idx].name.as_str();
+                    is_connected(ctx, comp_idx, Some(feature))
                 }
                 _ => false,
             }
@@ -600,6 +576,26 @@ fn eval_feature_predicate(
         }
         _ => false,
     }
+}
+
+/// Whether a connection ends at the component: at its port `feature`, or at any.
+fn is_connected(ctx: &EvalContext, idx: ComponentInstanceIdx, feature: Option<&str>) -> bool {
+    let same = |a: &str, b: &str| {
+        let head = |s: &str| s.split(['[', '.']).next().unwrap_or(s).to_ascii_lowercase();
+        head(a) == head(b)
+    };
+    let component = ctx.instance.component(idx);
+    let mut ends = (ctx.instance.connections.iter())
+        .flat_map(|(_, c)| [&c.src, &c.dst].into_iter().flatten().map(|e| (c.owner, e)));
+    ends.any(|(owner, end)| {
+        let is_here = match &end.subcomponent {
+            None => owner == idx,
+            Some(sub) => {
+                component.parent == Some(owner) && same(sub.as_str(), component.name.as_str())
+            }
+        };
+        is_here && feature.is_none_or(|f| same(f, end.feature.as_str()))
+    })
 }
 
 fn eval_diagnostic_predicate(node: &SyntaxNode, diag: &AnalysisDiagnostic) -> bool {
@@ -628,7 +624,7 @@ fn eval_diagnostic_predicate(node: &SyntaxNode, diag: &AnalysisDiagnostic) -> bo
                         Severity::Warning => "warning",
                         Severity::Info => "info",
                     };
-                    sev_str == value.as_str()
+                    sev_str.eq_ignore_ascii_case(&value)
                 }
                 // Component/feature predicates don't apply to diagnostics
                 "category" | "kind" | "direction" => false,
