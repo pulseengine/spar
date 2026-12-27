@@ -62,6 +62,14 @@ public
       Data_Model::Data_Representation => Integer;
       Data_Size => 2 Bytes;
   end Fixed_16;
+  -- The last Data_Size counts, and part of a byte takes a whole one. A
+  -- property of another set with the same name is another property.
+  data Two_Sets
+    properties
+      Data_Size => 1 Bytes;
+      Data_Size => 25 bits;
+      My_Set::Data_Size => 2 Bytes;
+  end Two_Sets;
   -- An array whose representation, element and dimension sit on the parent.
   data Floats
     properties
@@ -115,6 +123,11 @@ fn the_extending_type_overrides_its_parent() {
     assert_eq!(shape("Signed_16"), scalar(2, ScalarKind::Signed));
     // Fixed_16's Integer beats Float's Float.
     assert_eq!(shape("Fixed_16"), scalar(2, ScalarKind::Unsigned));
+}
+
+#[test]
+fn the_last_size_of_the_standard_property_counts() {
+    assert_eq!(shape("Two_Sets"), scalar(4, ScalarKind::Unsigned));
 }
 
 // rivet: verifies REQ-CODEGEN-WIT-EXTENDS-001

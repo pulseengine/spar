@@ -559,7 +559,7 @@ fn extract_size_bytes(expr: &PropertyExpr) -> Option<u64> {
     match expr {
         PropertyExpr::Integer(v, Some(unit)) if *v >= 0 => {
             if unit.as_str().eq_ignore_ascii_case("bits") {
-                Some((*v as u64) / 8)
+                Some((*v as u64).div_ceil(8))
             } else {
                 let factor = size_unit_factor_bytes(unit.as_str())?;
                 (*v as u64).checked_mul(factor)
@@ -571,7 +571,7 @@ fn extract_size_bytes(expr: &PropertyExpr) -> Option<u64> {
             match inner.as_ref() {
                 PropertyExpr::Integer(v, _) if *v >= 0 => {
                     if bits {
-                        Some((*v as u64) / 8)
+                        Some((*v as u64).div_ceil(8))
                     } else {
                         let factor = size_unit_factor_bytes(unit.as_str())?;
                         (*v as u64).checked_mul(factor)
@@ -663,7 +663,7 @@ fn parse_size_bytes(s: &str) -> Option<u64> {
         if let Some(num_str) = s.strip_suffix(unit).map(|s| s.trim()) {
             let v = num_str.parse::<u64>().ok()?;
             if unit.eq_ignore_ascii_case("bits") {
-                return Some(v / 8);
+                return Some(v.div_ceil(8));
             }
             return v.checked_mul(factor);
         }
@@ -2120,6 +2120,30 @@ mod tests {
         // Missing returns None.
         let empty = PropertyMap::new();
         assert_eq!(get_stream_id(&empty), None);
+    }
+
+    #[test]
+    fn read_max_frame_size_in_bytes() {
+        let number = |v, unit: Option<&str>| PropertyExpr::Integer(v, unit.map(Name::new));
+        let with_unit =
+            |v, unit| PropertyExpr::UnitValue(Box::new(number(v, None)), Name::new(unit));
+        // Part of a byte takes a whole one.
+        for (text, expr, bytes) in [
+            ("1500 Bytes", Some(number(1500, Some("Bytes"))), 1500),
+            ("9 bits", Some(number(9, Some("bits"))), 2),
+            ("2 KByte", Some(with_unit(2, "KByte")), 2048),
+            ("9 bits", Some(with_unit(9, "bits")), 2),
+            // Only the text.
+            ("3 KByte", None, 3072),
+            ("9 bits", None, 2),
+        ] {
+            let props = make_props(SPAR_TSN, "Max_Frame_Size", text, expr.clone());
+            assert_eq!(
+                get_max_frame_size_bytes(&props),
+                Some(bytes),
+                "{text}: {expr:?}"
+            );
+        }
     }
 
     // ── CBS (802.1Qav) — v0.8.1 commit 3 ─────────────────────────────

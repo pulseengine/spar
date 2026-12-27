@@ -1161,10 +1161,7 @@ fn lower_property_association(pa: &PropertyAssociationItem) -> PropertyAssociati
 }
 
 fn format_connected_element(e: &ConnectedElementRef) -> String {
-    match &e.subcomponent {
-        Some(sub) => format!("{}.{}", sub, e.feature),
-        None => e.feature.as_str().to_string(),
-    }
+    e.to_string()
 }
 
 /// Parse a qualified name like `Package::Type` or `Package::Type.Impl`.

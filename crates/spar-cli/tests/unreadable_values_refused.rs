@@ -149,3 +149,21 @@ fn analyze_reports_it_as_an_error() {
     assert_eq!(lines.len(), 1, "{text}");
     assert!(lines[0].contains("[ERROR]") && lines[0].contains("'10 msx'"));
 }
+
+#[test]
+fn a_model_with_a_size_of_more_than_64_bits_is_analysed() {
+    let dir = Dir::new("size");
+    for size in ["4 Bytes", "3000000 TByte"] {
+        let data = format!("data D\nproperties\nData_Size => {size};\nend D;\nend T;");
+        let more = "end W;\nthread V\nfeatures\no : out data port D;\nend V;\n";
+        let text = model("10 ms")
+            .replace("end W;\n", more)
+            .replace("t : thread W;", "t : thread W;\nv : thread V;")
+            .replace("applies to p.t;", "applies to p.t, p.v;")
+            .replace("end T;", &data);
+        std::fs::write(dir.0.join("good/m.aadl"), text).unwrap();
+        let out = dir.spar("analyze --root T::S.i MODEL", "good");
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        assert!(said.contains("Analysis complete"), "{size}: {said}");
+    }
+}

@@ -38,6 +38,84 @@ pub fn expand_feature_group(
     })
 }
 
+/// Whether a path of names leads to a feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PathEnd {
+    Found,
+    /// `name` is not in what comes before it.
+    Missing(Name),
+    /// `name` has a name after it but is no feature group.
+    NoGroup(Name),
+    /// A type is not known, so nothing can be said.
+    Unknown,
+}
+
+/// Follow `path` from the feature group type `group`, as seen from `package`.
+pub(crate) fn follow_path(
+    scope: &GlobalScope,
+    package: &Name,
+    group: &ClassifierRef,
+    path: &[Name],
+) -> PathEnd {
+    let mut package = package.clone();
+    let mut group = group.clone();
+    for (at, name) in path.iter().enumerate() {
+        let Some((found_in, feature)) = member_named(scope, &package, &group, name) else {
+            return PathEnd::Unknown;
+        };
+        let Some((kind, classifier)) = feature else {
+            return PathEnd::Missing(name.clone());
+        };
+        if at + 1 == path.len() {
+            break;
+        }
+        if kind != FeatureKind::FeatureGroup {
+            return PathEnd::NoGroup(name.clone());
+        }
+        let Some(classifier) = classifier else {
+            return PathEnd::Unknown;
+        };
+        package = found_in;
+        group = classifier;
+    }
+    PathEnd::Found
+}
+
+type Member = (FeatureKind, Option<ClassifierRef>);
+
+/// The member `name` of a feature group type, its parents and its inverse,
+/// and the package that declares it. `None` if one of the types is not known.
+fn member_named(
+    scope: &GlobalScope,
+    package: &Name,
+    group: &ClassifierRef,
+    name: &Name,
+) -> Option<(Name, Option<Member>)> {
+    let mut package = package.clone();
+    let mut group = group.clone();
+    for _ in 0..=MAX_DEPTH {
+        let ResolvedClassifier::FeatureGroupType {
+            package: found_in,
+            loc,
+        } = scope.resolve_classifier(&package, &group)
+        else {
+            return None;
+        };
+        let ty = scope.get_feature_group_type(loc)?;
+        let mut features = (ty.features.iter()).filter_map(|&f| scope.get_feature(loc.tree, f));
+        if let Some(feature) = features.find(|f| f.name.eq_ci(name)) {
+            let member = (feature.kind, feature.classifier.clone());
+            return Some((found_in, Some(member)));
+        }
+        let Some(next) = ty.extends.as_ref().or(ty.inverse_of.as_ref()) else {
+            return Some((found_in, None));
+        };
+        group = next.clone();
+        package = found_in;
+    }
+    None
+}
+
 /// How many steps the expansion takes, at most `limit`. Counts the groups as
 /// well as their members, since nested groups multiply even when empty.
 pub(crate) fn expansion_size(

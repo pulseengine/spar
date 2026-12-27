@@ -13,10 +13,12 @@ use std::cell::Cell;
 use la_arena::{Arena, Idx};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::feature_group::{ExpandedFeature, expand_feature_group, expansion_size};
+use crate::feature_group::{
+    ExpandedFeature, PathEnd, expand_feature_group, expansion_size, follow_path,
+};
 use crate::item_tree::{
-    AccessKind, ArrayDimension, ArraySize, ComponentCategory, ConnectionKind, Direction,
-    FeatureKind, FlowKind, PropertyExpr,
+    AccessKind, ArrayDimension, ArraySize, ComponentCategory, ConnectedElementRef, ConnectionIdx,
+    ConnectionKind, Direction, FeatureKind, FlowKind, PropertyExpr,
 };
 use crate::name::{ClassifierRef, Name};
 use crate::properties::{PropertyMap, PropertySource};
@@ -241,6 +243,8 @@ pub struct SemanticConnection {
 pub struct InstanceDiagnostic {
     pub message: String,
     pub path: Vec<Name>,
+    /// Not a fault: something that spar did not check.
+    pub not_checked: bool,
 }
 
 /// The model expands to more instances than the caller allows.
@@ -426,6 +430,7 @@ impl SystemInstance {
             builder.diagnostics.push(InstanceDiagnostic {
                 message: cycle_msg,
                 path: vec![root_type.clone()],
+                not_checked: false,
             });
         }
 
@@ -890,6 +895,7 @@ impl SystemInstance {
                     Self::MAX_SOMS
                 ),
                 path: vec![self.components[self.root].name.clone()],
+                not_checked: false,
             });
         }
 
@@ -961,6 +967,7 @@ impl SystemInstance {
                     endpoint_diagnostics.push(InstanceDiagnostic {
                         message: format!("connection '{}': missing endpoint", conn_name,),
                         path: vec![owner_name, conn_name],
+                        not_checked: false,
                     });
                     continue;
                 }
@@ -984,6 +991,7 @@ impl SystemInstance {
                                 conn_name, src_sub_name,
                             ),
                             path: vec![owner_name, conn_name.clone()],
+                            not_checked: false,
                         });
                     }
                     if dst_matches.is_empty() {
@@ -994,6 +1002,7 @@ impl SystemInstance {
                                 conn_name, dst_sub_name,
                             ),
                             path: vec![owner_name, conn_name.clone()],
+                            not_checked: false,
                         });
                     }
 
@@ -1014,6 +1023,7 @@ impl SystemInstance {
                                             conn_name, src_matches.len(), dst_matches.len(),
                                         ),
                                         path: vec![owner_name, conn_name.clone()],
+                                        not_checked: false,
                                     });
                             }
                             // Pair element-by-element up to the shorter length.
@@ -1104,6 +1114,7 @@ impl SystemInstance {
                                     conn_name, src_sub_name,
                                 ),
                                 path: vec![owner.name.clone(), conn_name.clone()],
+                                not_checked: false,
                             });
                         }
 
@@ -1150,6 +1161,7 @@ impl SystemInstance {
                                     conn_name, dst_sub_name,
                                 ),
                                 path: vec![owner.name.clone(), conn_name.clone()],
+                                not_checked: false,
                             });
                         }
 
@@ -1292,6 +1304,7 @@ impl SystemInstance {
                             conn_name, src_feat.name
                         ),
                         path: vec![conn_name.clone(), src_feat.name.clone()],
+                        not_checked: false,
                     });
                 }
                 copied.add(conn_name.as_str().len());
@@ -1716,6 +1729,7 @@ fn array_element_count(
         diagnostics.push(InstanceDiagnostic {
             message,
             path: vec![context_name.clone()],
+            not_checked: false,
         });
     };
     if dims.len() > 1 {
@@ -1752,6 +1766,7 @@ fn array_element_count(
                 context_name
             ),
             path: vec![context_name.clone()],
+            not_checked: false,
         });
         return 1;
     }
@@ -2077,6 +2092,7 @@ impl<'a> Builder<'a> {
                 self.diagnostics.push(InstanceDiagnostic {
                     message,
                     path: vec![instance_name.clone()],
+                    not_checked: false,
                 });
                 (ComponentCategory::System, None, from_package.clone())
             }
@@ -2232,6 +2248,7 @@ impl<'a> Builder<'a> {
                                                      classifier it stands for"
                                                 ),
                                                 path: vec![sub_name.clone()],
+                                                not_checked: false,
                                             });
                                         }
                                         (None, package)
@@ -2366,6 +2383,10 @@ impl<'a> Builder<'a> {
                             }
                         }
                     }
+
+                    self.check_connection_paths(
+                        idx, &conn_name, conn_kind, conn_tree, conn_item, &mut src, &mut dst,
+                    );
 
                     // `fg.member` where `fg` is a feature group of THIS
                     // component (not a subcomponent): the endpoint is the
@@ -2521,6 +2542,7 @@ impl<'a> Builder<'a> {
                 self.diagnostics.push(InstanceDiagnostic {
                     message: format!("maximum instantiation depth ({}) exceeded", self.max_depth),
                     path: vec![instance_name.clone()],
+                    not_checked: false,
                 });
             }
         }
@@ -2584,6 +2606,7 @@ impl<'a> Builder<'a> {
             self.diagnostics.push(InstanceDiagnostic {
                 message: format!("circular impl extends chain detected: {key}"),
                 path: Vec::new(),
+                not_checked: false,
             });
             return;
         }
@@ -2771,6 +2794,7 @@ impl<'a> Builder<'a> {
             self.diagnostics.push(InstanceDiagnostic {
                 message: format!("circular extends chain detected: {key}"),
                 path: Vec::new(),
+                not_checked: false,
             });
             return Vec::new();
         }
@@ -2852,6 +2876,8 @@ impl<'a> Builder<'a> {
         let Some(first) = endpoint.subcomponent.clone() else {
             return;
         };
+        // [`Self::check_connection_paths`] has followed a longer path.
+        let followed = endpoint.feature.as_str().contains('.');
         let is_child = child_names.iter().any(|n| {
             n.as_str().eq_ignore_ascii_case(first.as_str())
                 || (!first.as_str().contains('[')
@@ -2877,7 +2903,10 @@ impl<'a> Builder<'a> {
             let members = expand_feature_group(self.scope, &pkg, &cls_ref.type_name, false);
             // An empty expansion means the group type did not resolve; that
             // is reported elsewhere, so do not claim the member is missing.
-            if !members.is_empty() && !members.iter().any(|m| m.name.eq_ci(&endpoint.feature)) {
+            if !followed
+                && !members.is_empty()
+                && !members.iter().any(|m| m.name.eq_ci(&endpoint.feature))
+            {
                 let owner_name = self.components[owner].name.clone();
                 self.diagnostics.push(InstanceDiagnostic {
                     message: format!(
@@ -2885,11 +2914,135 @@ impl<'a> Builder<'a> {
                         conn_name, first, endpoint.feature,
                     ),
                     path: vec![owner_name, conn_name.clone()],
+                    not_checked: false,
                 });
             }
         }
         endpoint.feature = Name::new(&format!("{}.{}", first, endpoint.feature));
         endpoint.subcomponent = None;
+    }
+
+    /// Follow the connection ends written with names between the first and the
+    /// last, `sub.group.member` (REQ-AADL-CONNECTION-END-PATH-001).
+    ///
+    /// Each name between has to be a feature group. The types at the two ends
+    /// are not compared, and that is said once per connection. Such an end
+    /// keeps the whole path in its `feature`, so nothing takes another feature
+    /// with the last name for it.
+    #[allow(clippy::too_many_arguments)]
+    fn check_connection_paths(
+        &mut self,
+        owner: ComponentInstanceIdx,
+        conn_name: &Name,
+        kind: ConnectionKind,
+        tree: usize,
+        item: ConnectionIdx,
+        src: &mut Option<ConnectionEnd>,
+        dst: &mut Option<ConnectionEnd>,
+    ) {
+        let Some(tree) = self.scope.tree(tree) else {
+            return;
+        };
+        let conn = &tree.connections[item];
+        let written = [conn.src.clone(), conn.dst.clone()];
+        let mut nested = Vec::new();
+        for ((role, end), written) in [("source", src), ("destination", dst)]
+            .into_iter()
+            .zip(written)
+        {
+            let (Some(end), Some(written)) = (end, written) else {
+                continue;
+            };
+            let Some(first) = written.subcomponent.as_ref() else {
+                continue;
+            };
+            if written.through.is_empty() {
+                continue;
+            }
+            let problem = self.connection_path_problem(owner, first, &written);
+            let mut path = written.through.clone();
+            path.push(written.feature.clone());
+            let path: Vec<_> = path.iter().map(Name::as_str).collect();
+            end.feature = Name::new(&path.join("."));
+            match problem {
+                Some(problem) => self.diagnostics.push(InstanceDiagnostic {
+                    message: format!("connection '{conn_name}': {role} '{written}': {problem}"),
+                    path: vec![self.components[owner].name.clone(), conn_name.clone()],
+                    not_checked: false,
+                }),
+                None => nested.push(format!("'{written}'")),
+            }
+        }
+        if nested.is_empty() {
+            return;
+        }
+        let ends = nested.join(" and ");
+        let message = match kind {
+            ConnectionKind::Feature | ConnectionKind::FeatureGroup => format!(
+                "connection '{conn_name}': the types at its two ends were not compared, \
+                 because of the way into a feature group: {ends}",
+            ),
+            _ => format!(
+                "connection '{conn_name}': spar did not check the way into a feature group, \
+                 {ends}; it is probably not allowed here (OSATE 2.18 refuses it): write a \
+                 `feature` connection",
+            ),
+        };
+        self.diagnostics.push(InstanceDiagnostic {
+            message,
+            path: vec![self.components[owner].name.clone(), conn_name.clone()],
+            not_checked: true,
+        });
+    }
+
+    /// Why `written` leads to no feature; `None` if it does, or if a type on
+    /// the way is not known.
+    fn connection_path_problem(
+        &self,
+        owner: ComponentInstanceIdx,
+        first: &Name,
+        written: &ConnectedElementRef,
+    ) -> Option<String> {
+        let same = |a: &Name, b: &Name| {
+            let (a, b) = (a.as_str(), b.as_str());
+            a.eq_ignore_ascii_case(b)
+                || (!b.contains('[') && base_name_of(a).eq_ignore_ascii_case(b))
+        };
+        let child = |of: ComponentInstanceIdx, name: &Name| {
+            let mut children = self.components[of].children.iter().copied();
+            children.find(|&c| same(&self.components[c].name, name))
+        };
+        let mut path = written.through.clone();
+        path.push(written.feature.clone());
+        // `sub.group.member`, or `group.group.member` of the owner itself.
+        let (holder, group) = match child(owner, first) {
+            Some(sub) => (sub, path.remove(0)),
+            None => (owner, first.clone()),
+        };
+        let comp = &self.components[holder];
+        let mut features = comp.features.iter().map(|&f| &self.features[f]);
+        let Some(feature) = features.find(|f| same(&f.name, &group)) else {
+            if holder != owner && child(holder, &group).is_some() {
+                return Some(format!(
+                    "'{group}' is a subcomponent of '{first}', and a connection reaches only \
+                     the features of '{first}': connect to a feature of '{first}', and connect \
+                     that to '{group}' inside '{first}'"
+                ));
+            }
+            // Without the subcomponent this is a call, or reported elsewhere.
+            let known = holder != owner && self.features_complete.contains(&holder);
+            return known.then(|| format!("'{first}' has no feature group '{group}'"));
+        };
+        if feature.kind != FeatureKind::FeatureGroup {
+            return Some(format!("'{group}' is not a feature group"));
+        }
+        let classifier = feature.classifier.as_ref()?;
+        let package = classifier.package.as_ref().unwrap_or(&comp.package);
+        match follow_path(self.scope, package, classifier, &path) {
+            PathEnd::Found | PathEnd::Unknown => None,
+            PathEnd::Missing(name) => Some(format!("there is no '{name}' in it")),
+            PathEnd::NoGroup(name) => Some(format!("'{name}' is not a feature group")),
+        }
     }
 
     /// Report a connection end that names a feature its target does not have
@@ -3023,6 +3176,7 @@ impl<'a> Builder<'a> {
         self.diagnostics.push(InstanceDiagnostic {
             message,
             path: vec![owner_name, conn_name.clone()],
+            not_checked: false,
         });
     }
 
@@ -3076,6 +3230,7 @@ impl<'a> Builder<'a> {
                 conn_name, role, call, feature, target, pkg, target, feature,
             ),
             path: vec![owner_name, conn_name.clone()],
+            not_checked: false,
         });
     }
 
@@ -3947,6 +4102,7 @@ impl<'a> Builder<'a> {
                         prop.name
                     ),
                     path: vec![self.components[owner].name.clone()],
+                    not_checked: false,
                 });
                 return;
             }
@@ -3959,6 +4115,7 @@ impl<'a> Builder<'a> {
                         prop.name
                     ),
                     path: vec![self.components[owner].name.clone()],
+                    not_checked: false,
                 });
                 return;
             }
@@ -4043,6 +4200,7 @@ impl<'a> Builder<'a> {
                         "applies_to path '{path}' could not be resolved to a component instance or feature"
                     ),
                     path: vec![self.components[owner].name.clone()],
+                    not_checked: false,
                 });
             }
         }
@@ -4160,6 +4318,7 @@ impl<'a> Builder<'a> {
                                     conn.name, index, &name_str[..bracket_pos], max_idx
                                 ),
                                 path: vec![conn.name.clone()],
+                                not_checked: false,
                             });
                         }
                     }
@@ -7946,7 +8105,11 @@ end P;
     fn dangling(inst: &SystemInstance) -> Vec<String> {
         inst.diagnostics
             .iter()
-            .filter(|d| d.message.contains("has no feature '"))
+            .filter(|d| {
+                ["': source '", "': destination '"]
+                    .iter()
+                    .any(|end| d.message.contains(end))
+            })
             .map(|d| d.message.clone())
             .collect()
     }
@@ -8047,7 +8210,68 @@ end P;
     fn a_member_missing_from_every_group_of_the_target_is_reported() {
         let inst = end_instance("c : port d.o -> d.fgd.zz;");
         assert_eq!(dangling(&inst).len(), 1, "{:?}", inst.diagnostics);
-        assert!(dangling(&inst)[0].contains("has no feature 'zz'"));
+        assert!(dangling(&inst)[0].contains("'d.fgd.zz': there is no 'zz' in it"));
+    }
+
+    // rivet: verifies REQ-AADL-CONNECTION-END-PATH-001
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn an_end_with_names_between_is_followed_as_far_as_the_types_are_known() {
+        for (end, problem) in [
+            // `da` is an array: its elements are da[1] and da[2].
+            ("da.fgd.y", None),
+            ("da.fgd.zz", Some("there is no 'zz' in it")),
+            ("da.nope.y", Some("'da' has no feature group 'nope'")),
+            // No such subcomponent: reported as unresolved.
+            ("q.fgd.y", None),
+            // The type of the subcomponent, its parent, or the group is unknown.
+            ("u.fgd.y", None),
+            ("br.fgd.y", None),
+            ("op.g.y", None),
+            ("bare.g.y", None),
+        ] {
+            let inst = end_instance(&format!("c : feature {end} -> d.inherited;"));
+            let expected: Vec<String> = (problem.iter())
+                .map(|problem| format!("connection 'c': source '{end}': {problem}"))
+                .collect();
+            assert_eq!(dangling(&inst), expected, "{end}");
+        }
+    }
+
+    /// The parser reads no index in a connection end, but an item tree built
+    /// in another way can have one.
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn an_array_index_of_a_connection_end_is_in_bounds() {
+        for (end, expected) in [
+            ("da[2]", None),
+            (
+                "da[3]",
+                Some(
+                    "connection 'c': array index 3 for 'da' is out of bounds (max 2) \
+                     (STPA-REQ-010)",
+                ),
+            ),
+        ] {
+            let src = END_MODEL.replace("CONNS", "c : port da.o -> d.inherited;");
+            let db = crate::HirDefDatabase::default();
+            let file = spar_base_db::SourceFile::new(&db, "index.aadl".to_string(), src);
+            let root = spar_base_db::parse_file(&db, file).syntax_node();
+            let mut tree = crate::item_tree::lower::lower_file(&root);
+            let (conn, _) = tree.connections.iter().next().expect("one connection");
+            let src = tree.connections[conn].src.as_mut().expect("a source");
+            src.subcomponent = Some(Name::new(end));
+            let scope = GlobalScope::from_trees(vec![std::sync::Arc::new(tree)]);
+            let inst = SystemInstance::instantiate(
+                &scope,
+                &Name::new("P"),
+                &Name::new("S"),
+                &Name::new("impl"),
+            );
+            let found = inst.diagnostics.iter().map(|d| d.message.as_str());
+            let found: Vec<&str> = found.filter(|m| m.contains("array index")).collect();
+            assert_eq!(found, Vec::from_iter(expected), "{end}");
+        }
     }
 
     // rivet: verifies REQ-INSTANCE-CONNECTION-END-RESOLVES-001

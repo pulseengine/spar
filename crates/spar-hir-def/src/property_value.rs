@@ -306,15 +306,21 @@ pub fn parse_time_value(s: &str) -> Option<u64> {
     for &(unit_name, factor) in TIME_UNITS {
         if let Some(num_str) = s.strip_suffix(unit_name).map(|s| s.trim()) {
             if let Ok(val) = num_str.parse::<u64>() {
-                return Some(val * factor);
+                return val.checked_mul(factor);
             }
             // Try float
             if let Ok(val) = num_str.parse::<f64>() {
-                return Some((val * factor as f64) as u64);
+                return whole_number(val * factor as f64);
             }
         }
     }
     None
+}
+
+/// `value` without its fraction; `None` if it is negative or needs more than
+/// 64 bits.
+pub fn whole_number(value: f64) -> Option<u64> {
+    (value >= 0.0 && value < u64::MAX as f64).then_some(value as u64)
 }
 
 /// Parse a size value string like "256 KByte" into bits.
@@ -326,7 +332,7 @@ pub fn parse_size_value(s: &str) -> Option<u64> {
         if let Some(num_str) = s.strip_suffix(unit_name).map(|s| s.trim())
             && let Ok(val) = num_str.parse::<u64>()
         {
-            return Some(val * factor);
+            return val.checked_mul(factor);
         }
     }
     None
@@ -603,6 +609,42 @@ mod tests {
     #[test]
     fn parse_size_bytes() {
         assert_eq!(parse_size_value("64 Bytes"), Some(64 * 8));
+    }
+
+    #[test]
+    fn a_time_with_a_fraction_or_out_of_range() {
+        for (text, ps) in [
+            ("1.5 ms", Some(1_500_000_000)),
+            ("0.5 ps", Some(0)),
+            ("-1 ms", None),
+            // More than 64 bits.
+            ("6000 hr", None),
+            ("6000.5 hr", None),
+        ] {
+            assert_eq!(parse_time_value(text), ps, "{text}");
+        }
+    }
+
+    #[test]
+    fn whole_number_fits_in_64_bits() {
+        let two_to_64 = 2f64.powi(64);
+        for (value, whole) in [
+            (0.0, Some(0)),
+            (1.9, Some(1)),
+            (7.0, Some(7)),
+            // The largest one below 2^64.
+            (two_to_64 - 2048.0, Some(u64::MAX - 2047)),
+            (two_to_64, None),
+            (-0.5, None),
+            (f64::NAN, None),
+        ] {
+            assert_eq!(whole_number(value), whole, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_size_of_more_than_64_bits_is_none() {
+        assert_eq!(parse_size_value("3000000 TByte"), None);
     }
 
     #[test]
