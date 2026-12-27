@@ -1739,6 +1739,7 @@ fn resolve_flow_end(
     if own.iter().any(|n| n.as_str() == first) {
         return Ok(ConnectedElementRef {
             subcomponent: None,
+            through: Vec::new(),
             feature: Name::new(first),
         });
     }
@@ -1752,6 +1753,7 @@ fn resolve_flow_end(
     };
     let found = || ConnectedElementRef {
         subcomponent: Some(Name::new(first)),
+        through: Vec::new(),
         feature: Name::new(port),
     };
     match ty.as_deref().and_then(|t| ctx.part_def_ports.get(t)) {
@@ -1798,10 +1800,12 @@ fn extract_connected_element(node: &SyntaxNode) -> Option<ConnectedElementRef> {
         0 => None,
         1 => Some(ConnectedElementRef {
             subcomponent: None,
+            through: Vec::new(),
             feature: Name::new(&idents[0]),
         }),
         _ => Some(ConnectedElementRef {
             subcomponent: Some(Name::new(&idents[0])),
+            through: Vec::new(),
             feature: Name::new(&idents[idents.len() - 1]),
         }),
     }
@@ -2888,11 +2892,7 @@ pub fn item_tree_to_aadl(tree: &ItemTree) -> String {
 }
 
 fn format_endpoint(ep: &ConnectedElementRef) -> String {
-    if let Some(sub) = &ep.subcomponent {
-        format!("{}.{}", sub, ep.feature)
-    } else {
-        ep.feature.to_string()
-    }
+    ep.to_string()
 }
 
 #[cfg(test)]

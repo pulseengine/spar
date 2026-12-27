@@ -728,8 +728,10 @@ impl GlobalScope {
                 decl_package = Some(package.clone());
             }
             out.extend(
+                // The last one of a property counts, so it comes first here.
                 ct.property_associations
                     .iter()
+                    .rev()
                     .map(|&idx| &tree.property_associations[idx]),
             );
             match &ct.extends {
@@ -766,10 +768,18 @@ impl GlobalScope {
         let mut is_signed: Option<bool> = None;
         for pa in chain {
             let pn = pa.name.property_name.as_str();
+            // A property of the same name in a set of the project is another.
+            let in_set = |set| {
+                let key = crate::properties::PropertyMap::key_of(&pa.name);
+                key == crate::properties::PropertyMap::key(set, pn)
+            };
+            if !in_set("Memory_Properties") && !in_set("Data_Model") {
+                continue;
+            }
             if pn.eq_ignore_ascii_case("Data_Size") || pn.eq_ignore_ascii_case("Source_Data_Size") {
                 // parse_size_value returns BITS ("8 Bytes" -> 64).
                 bytes.get_or_insert_with(|| {
-                    crate::property_value::parse_size_value(&pa.value).map(|bits| bits / 8)
+                    crate::property_value::parse_size_value(&pa.value).map(|bits| bits.div_ceil(8))
                 });
             } else if pn.eq_ignore_ascii_case("Data_Representation") {
                 representation.get_or_insert_with(|| leaf(&pa.value).to_ascii_lowercase());

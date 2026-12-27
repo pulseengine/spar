@@ -747,10 +747,8 @@ fn print_items(
                     let c = &tree.connections[coni];
                     let arrow = if c.is_bidirectional { "<->" } else { "->" };
                     let end = |e: &Option<spar_hir_def::item_tree::ConnectedElementRef>| {
-                        e.as_ref().map_or_else(
-                            || "?".to_string(),
-                            |e| end_text(e.subcomponent.as_ref(), &e.feature),
-                        )
+                        e.as_ref()
+                            .map_or_else(|| "?".to_string(), |e| e.to_string())
                     };
                     println!(
                         "{}  connection {} : {:?} {} {} {}",

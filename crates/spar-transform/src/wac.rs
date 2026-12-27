@@ -183,16 +183,19 @@ fn lower_wac(doc: &WacDocument) -> ItemTree {
 
                     let dst = ConnectedElementRef {
                         subcomponent: Some(Name::new(&sub_name)),
+                        through: Vec::new(),
                         feature: Name::new(&key.replace('-', "_")),
                     };
 
                     let src = match value {
                         WacExpr::Name(n) => ConnectedElementRef {
                             subcomponent: None,
+                            through: Vec::new(),
                             feature: Name::new(&n.replace('-', "_")),
                         },
                         WacExpr::Access { base, field } => ConnectedElementRef {
                             subcomponent: Some(Name::new(&base.replace('-', "_"))),
+                            through: Vec::new(),
                             feature: Name::new(&field.replace('-', "_")),
                         },
                     };

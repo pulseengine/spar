@@ -157,6 +157,7 @@ impl TestInstanceBuilder {
         self.diagnostics.push(InstanceDiagnostic {
             message: message.to_string(),
             path: path.into_iter().map(Name::new).collect(),
+            not_checked: false,
         });
     }
 

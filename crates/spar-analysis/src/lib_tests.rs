@@ -10,7 +10,7 @@ pub(crate) fn instance_of(src: &str) -> SystemInstance {
     let scope = GlobalScope::from_trees(vec![file_item_tree(&db, file)]);
     let [p, t, i] = ["T", "S", "i"].map(Name::new);
     let inst = SystemInstance::instantiate(&scope, &p, &t, &i);
-    let faults: Vec<_> = inst.diagnostics.iter().collect();
+    let faults: Vec<_> = inst.diagnostics.iter().filter(|d| !d.not_checked).collect();
     assert!(faults.is_empty(), "{faults:?}\n{src}");
     inst
 }

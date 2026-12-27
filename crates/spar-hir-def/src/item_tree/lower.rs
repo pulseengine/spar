@@ -1164,15 +1164,19 @@ fn parse_connected_element(node: &SyntaxNode) -> Option<ConnectedElementRef> {
         0 => None,
         1 => Some(ConnectedElementRef {
             subcomponent: None,
+            through: Vec::new(),
             feature: Name::new(&idents[0]),
         }),
         _ => {
-            // Last ident is the feature, preceding idents form the subcomponent path
-            // For now, handle the common case of `subcomponent.feature`
+            // What lies between is a path through feature groups; instantiation
+            // checks it (REQ-AADL-CONNECTION-END-PATH-001).
+            let through = idents[1..idents.len() - 1].iter();
+            let through = through.map(|name| Name::new(name)).collect();
             let feature = Name::new(idents.last().expect("idents is non-empty in _ arm"));
             let subcomponent = Name::new(&idents[0]);
             Some(ConnectedElementRef {
                 subcomponent: Some(subcomponent),
+                through,
                 feature,
             })
         }

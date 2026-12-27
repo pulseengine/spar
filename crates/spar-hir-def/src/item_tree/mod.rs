@@ -374,8 +374,19 @@ pub enum ConnectionKind {
 pub struct ConnectedElementRef {
     /// Subcomponent name (None if the feature is on the containing component itself).
     pub subcomponent: Option<Name>,
+    /// The names between the two: `g` and `h` in `sub.g.h.feature`.
+    pub through: Vec<Name>,
     /// Feature/port name.
     pub feature: Name,
+}
+
+impl std::fmt::Display for ConnectedElementRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for name in self.subcomponent.iter().chain(&self.through) {
+            write!(f, "{name}.")?;
+        }
+        write!(f, "{}", self.feature)
+    }
 }
 
 /// A connection declaration within a component implementation.

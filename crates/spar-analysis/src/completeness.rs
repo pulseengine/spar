@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 
 use spar_hir_def::instance::SystemInstance;
 
-use crate::{Analysis, AnalysisDiagnostic, Severity, component_path};
+use crate::{Analysis, AnalysisDiagnostic, DiagnosticData, Severity, component_path};
 
 /// Analyzes model completeness.
 ///
@@ -131,11 +131,15 @@ impl Analysis for CompletenessAnalysis {
                 .map(|n| n.as_str().to_string())
                 .collect();
             diags.push(AnalysisDiagnostic {
-                severity: Severity::Error,
+                severity: match inst_diag.not_checked {
+                    true => Severity::Warning,
+                    false => Severity::Error,
+                },
                 message: inst_diag.message.clone(),
                 path,
                 analysis: self.name().to_string(),
-                data: None,
+                data: (inst_diag.not_checked)
+                    .then_some(DiagnosticData::NotChecked { not_checked: true }),
             });
         }
 
@@ -358,6 +362,7 @@ mod tests {
             .push(spar_hir_def::instance::InstanceDiagnostic {
                 message: "unresolved reference foo".to_string(),
                 path: vec![Name::new("root")],
+                not_checked: false,
             });
 
         let inst = b.build(root);
