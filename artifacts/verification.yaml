@@ -5882,3 +5882,24 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-6
       timestamp: 2026-12-24T14:10:00Z
+  - id: TEST-HIR-NAMES-RESOLVE-OR-FAIL-001
+    type: feature
+    title: Names lead to one classifier or are an error
+    status: implemented
+    description: |-
+      crates/spar-cli/tests/names_resolve.rs, through spar analyze, with models of two packages: each kind of name that leads nowhere, and beside it the right model.
+    release: v0.51.2
+    tags: [hir, names]
+    fields:
+      method: automated-test
+      steps:
+        - run: cargo test -p spar --test names_resolve
+    links:
+      - type: satisfies
+        target: REQ-HIR-NAMES-RESOLVE-OR-FAIL-001
+      - type: verifies
+        target: REQ-HIR-NAMES-RESOLVE-OR-FAIL-001
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-24T16:40:00Z

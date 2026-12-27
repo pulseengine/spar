@@ -3276,6 +3276,7 @@ mod tests {
             kind: FlowKind::Path,
             owner,
             impl_segments,
+            states_latency: false,
         });
         b.components[owner].flows.push(idx);
     }

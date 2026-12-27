@@ -11,7 +11,7 @@ use crate::name::{ClassifierRef, Name};
 use crate::standard_properties;
 
 /// Location of an item across multiple item trees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ItemLoc {
     /// Index of the item tree in the global scope's `trees` vec.
     pub tree: usize,
@@ -162,6 +162,31 @@ pub struct PackageScope {
     pub classifier_renames: FxHashMap<CiName, (Name, Name)>,
     /// Feature group renames: alias (ci_name) → (package, fgt_name).
     pub feature_group_renames: FxHashMap<CiName, (Name, Name)>,
+    /// The package is declared more than once; only the last one is here.
+    pub is_repeated: bool,
+    /// Classifiers declared more than once, `(type, implementation)`; only the
+    /// last declaration is in the maps above.
+    pub repeated: rustc_hash::FxHashSet<(CiName, Option<CiName>)>,
+}
+
+impl PackageScope {
+    /// Call it before a declaration goes into the maps.
+    fn note_repeated(&mut self, type_name: &CiName, impl_name: Option<&CiName>) {
+        let is_there = match impl_name {
+            Some(imp) => {
+                let key = (type_name.clone(), imp.clone());
+                self.component_impls.contains_key(&key)
+            }
+            None => {
+                self.component_types.contains_key(type_name)
+                    || self.feature_group_types.contains_key(type_name)
+            }
+        };
+        if is_there {
+            let key = (type_name.clone(), impl_name.cloned());
+            self.repeated.insert(key);
+        }
+    }
 }
 
 /// Stored property set info for resolution.
@@ -285,6 +310,7 @@ impl GlobalScope {
                         "package '{}' is defined in multiple files; only the last definition is used",
                         pkg.name,
                     ));
+                    pkg_scope.is_repeated = true;
                 }
                 scope.packages.insert(key, pkg_scope);
             }
@@ -340,6 +366,7 @@ impl GlobalScope {
                 ItemRef::ComponentType(idx) => {
                     let ct = &tree.component_types[*idx];
                     let ci_name = CiName::new(&ct.name);
+                    pkg_scope.note_repeated(&ci_name, None);
                     pkg_scope.component_types.insert(
                         ci_name.clone(),
                         ItemLoc {
@@ -354,6 +381,7 @@ impl GlobalScope {
                 ItemRef::ComponentImpl(idx) => {
                     let ci = &tree.component_impls[*idx];
                     let key = (CiName::new(&ci.type_name), CiName::new(&ci.impl_name));
+                    pkg_scope.note_repeated(&key.0, Some(&key.1));
                     pkg_scope.component_impls.insert(
                         key.clone(),
                         ItemLoc {
@@ -368,6 +396,7 @@ impl GlobalScope {
                 ItemRef::FeatureGroupType(idx) => {
                     let fgt = &tree.feature_group_types[*idx];
                     let ci_name = CiName::new(&fgt.name);
+                    pkg_scope.note_repeated(&ci_name, None);
                     pkg_scope.feature_group_types.insert(
                         ci_name.clone(),
                         ItemLoc {
@@ -882,6 +911,89 @@ impl GlobalScope {
         }
 
         ResolvedClassifier::Unresolved
+    }
+
+    /// Why `reference`, written in `from_package`, does not name exactly one
+    /// classifier that spar knows; `None` if it does
+    /// (REQ-HIR-NAMES-RESOLVE-OR-FAIL-001).
+    pub fn name_problem(&self, from_package: &Name, reference: &ClassifierRef) -> Option<String> {
+        let from_scope = self.packages.get(&CiName::new(from_package));
+        let type_key = CiName::new(&reference.type_name);
+        let (ResolvedClassifier::ComponentType { package, .. }
+        | ResolvedClassifier::ComponentImpl { package, .. }
+        | ResolvedClassifier::FeatureGroupType { package, .. }) =
+            self.resolve_classifier(from_package, reference)
+        else {
+            // An alias of something that is not there: name what it stands for.
+            if reference.package.is_none()
+                && let Some(from_scope) = from_scope
+                && let Some((package, type_name)) = (from_scope.classifier_renames.get(&type_key))
+                    .or(from_scope.feature_group_renames.get(&type_key))
+            {
+                let original = ClassifierRef {
+                    package: Some(package.clone()),
+                    type_name: type_name.clone(),
+                    impl_name: reference.impl_name.clone(),
+                };
+                return self.name_problem(from_package, &original);
+            }
+            let written = reference.package.as_ref().unwrap_or(from_package);
+            let known = self.resolve_package_name(from_package, written);
+            let package = known.and_then(|p| self.packages.get(&CiName::new(&p)));
+            return Some(match package {
+                None => format!(
+                    "'{reference}' is not known: package '{written}' is in none of the files given; \
+                     give spar this file as well"
+                ),
+                Some(package) if self.is_private_classifier(&package.name, reference) => {
+                    format!("'{reference}' is private in package '{}'", package.name)
+                }
+                Some(package) => {
+                    format!(
+                        "'{reference}' is no classifier of package '{}'",
+                        package.name
+                    )
+                }
+            });
+        };
+
+        let scope = self.packages.get(&CiName::new(&package))?;
+        if scope.is_repeated {
+            return Some(format!(
+                "package '{package}' of '{reference}' is declared more than once, and spar reads \
+                 only one of the declarations"
+            ));
+        }
+        // An alias has another name than the declaration.
+        let alias = reference.package.is_none().then_some(from_scope).flatten();
+        let alias = alias.and_then(|from| {
+            (from.classifier_renames.get(&type_key)).or(from.feature_group_renames.get(&type_key))
+        });
+        let declared = alias.map_or(type_key, |(_, name)| CiName::new(name));
+        let impl_key = reference.impl_name.as_ref().map(CiName::new);
+        if scope.repeated.contains(&(declared, impl_key)) {
+            return Some(format!(
+                "'{reference}' is declared more than once in package '{package}'"
+            ));
+        }
+        if reference.package.is_none() && alias.is_none() && !package.eq_ci(from_package) {
+            let mut found: Vec<_> = (from_scope?.imports.iter())
+                .filter(|import| {
+                    let key = CiName::new(import);
+                    self.resolve_in_package(&key, reference, false).is_some()
+                })
+                .map(|import| import.as_str().to_ascii_lowercase())
+                .collect();
+            found.sort();
+            found.dedup();
+            if found.len() > 1 {
+                return Some(format!(
+                    "'{reference}' is in more than one of the packages named in `with`; write the \
+                     package before it"
+                ));
+            }
+        }
+        None
     }
 
     /// Resolve a classifier reference, collecting ambiguity warnings (STPA-REQ-007).
@@ -1868,5 +1980,84 @@ mod tests {
             "case-insensitive classifier rename should resolve: {:?}",
             result
         );
+    }
+
+    // rivet: verifies REQ-HIR-NAMES-RESOLVE-OR-FAIL-001
+    #[test]
+    #[cfg_attr(miri, ignore = "parses via rowan — upstream rowan#192 UB under Miri")]
+    fn name_problem_says_why_a_name_is_not_one_classifier() {
+        // `A` and `B` both have a `Sensor`; `N` has one of its own as well.
+        let src = r#"
+package A
+public
+  device Sensor
+  end Sensor;
+  device Only
+  end Only;
+private
+  device Hidden
+  end Hidden;
+end A;
+
+package B
+public
+  device Sensor
+  end Sensor;
+end B;
+
+package M
+public
+  with A, B;
+  Alias renames device A::Sensor;
+end M;
+
+package N
+public
+  with A, B;
+  device Sensor
+  end Sensor;
+end N;
+"#;
+        let db = crate::HirDefDatabase::default();
+        let file = spar_base_db::SourceFile::new(&db, "names.aadl".to_string(), src.to_string());
+        let scope = GlobalScope::from_trees(vec![crate::file_item_tree(&db, file)]);
+        for (from, package, name, problem) in [
+            ("M", None, "Only", None),
+            ("M", None, "Alias", None),
+            ("M", Some("B"), "Sensor", None),
+            ("N", None, "Sensor", None),
+            (
+                "M",
+                None,
+                "Sensor",
+                Some(
+                    "'Sensor' is in more than one of the packages named in `with`; write the \
+                     package before it",
+                ),
+            ),
+            (
+                "M",
+                Some("A"),
+                "Hidden",
+                Some("'A::Hidden' is private in package 'A'"),
+            ),
+            (
+                "M",
+                Some("A"),
+                "Gone",
+                Some("'A::Gone' is no classifier of package 'A'"),
+            ),
+        ] {
+            let reference = ClassifierRef {
+                package: package.map(Name::new),
+                type_name: Name::new(name),
+                impl_name: None,
+            };
+            assert_eq!(
+                scope.name_problem(&Name::new(from), &reference).as_deref(),
+                problem,
+                "{reference} in {from}"
+            );
+        }
     }
 }
