@@ -11,7 +11,7 @@
 
 use spar_hir_def::item_tree::PropertyExpr;
 use spar_hir_def::properties::PropertyMap;
-use spar_hir_def::property_value::{parse_size_value, parse_time_value};
+use spar_hir_def::property_value::{parse_size_value, parse_time_value, whole_number};
 
 // ── Typed-value extraction helpers ────────────────────────────────────
 
@@ -52,24 +52,24 @@ pub fn extract_time_ps(expr: &PropertyExpr) -> Option<u64> {
     match expr {
         PropertyExpr::Integer(val, Some(unit)) => {
             let factor = unit_factor(TIME_UNIT_FACTORS, unit.as_str())?;
-            Some((*val as u64) * factor)
+            u64::try_from(*val).ok()?.checked_mul(factor)
         }
         PropertyExpr::Integer(val, None) => {
             // Bare integer -- assume picoseconds (AADL base unit for time).
-            Some(*val as u64)
+            u64::try_from(*val).ok()
         }
         PropertyExpr::Real(s, Some(unit)) => {
             let v: f64 = s.parse().ok()?;
             let factor = unit_factor(TIME_UNIT_FACTORS, unit.as_str())?;
-            Some((v * factor as f64) as u64)
+            whole_number(v * factor as f64)
         }
         PropertyExpr::UnitValue(inner, unit) => {
             let factor = unit_factor(TIME_UNIT_FACTORS, unit.as_str())?;
             match inner.as_ref() {
-                PropertyExpr::Integer(val, _) => Some((*val as u64) * factor),
+                PropertyExpr::Integer(val, _) => u64::try_from(*val).ok()?.checked_mul(factor),
                 PropertyExpr::Real(s, _) => {
                     let v: f64 = s.parse().ok()?;
-                    Some((v * factor as f64) as u64)
+                    whole_number(v * factor as f64)
                 }
                 _ => None,
             }
@@ -83,16 +83,16 @@ pub fn extract_size_bits(expr: &PropertyExpr) -> Option<u64> {
     match expr {
         PropertyExpr::Integer(val, Some(unit)) => {
             let factor = unit_factor(SIZE_UNIT_FACTORS, unit.as_str())?;
-            Some((*val as u64) * factor)
+            u64::try_from(*val).ok()?.checked_mul(factor)
         }
         PropertyExpr::Integer(val, None) => {
             // Bare integer -- assume bits (AADL base unit for size).
-            Some(*val as u64)
+            u64::try_from(*val).ok()
         }
         PropertyExpr::UnitValue(inner, unit) => {
             let factor = unit_factor(SIZE_UNIT_FACTORS, unit.as_str())?;
             match inner.as_ref() {
-                PropertyExpr::Integer(val, _) => Some((*val as u64) * factor),
+                PropertyExpr::Integer(val, _) => u64::try_from(*val).ok()?.checked_mul(factor),
                 _ => None,
             }
         }
@@ -193,6 +193,12 @@ fn get_typed_qualified<'a>(
 /// Looks up the property in the `Timing_Properties` set first, then
 /// falls back to an unqualified lookup.  Tries typed access first.
 pub fn get_timing_property(props: &PropertyMap, name: &str) -> Option<u64> {
+    // Nothing is dispatched every 0 ms; `property_values` gives the error.
+    let is_possible = |&ps: &u64| ps > 0 || !name.eq_ignore_ascii_case("Period");
+    timing_property(props, name).filter(is_possible)
+}
+
+fn timing_property(props: &PropertyMap, name: &str) -> Option<u64> {
     // Typed path
     if let Some(expr) = get_typed_qualified(props, "Timing_Properties", name)
         && let Some(ps) = extract_time_ps(expr)
@@ -424,7 +430,7 @@ pub fn get_memory_binding(props: &PropertyMap) -> Option<String> {
 /// target name is empty.
 pub fn extract_reference_target(val: &str) -> Option<&str> {
     let trimmed = val.trim();
-    if let Some(start) = trimmed.find("reference") {
+    if let Some(start) = trimmed.to_ascii_lowercase().find("reference") {
         let after_ref = &trimmed[start + "reference".len()..];
         if let Some(paren_start) = after_ref.find('(') {
             let inner = &after_ref[paren_start + 1..];
@@ -1273,6 +1279,26 @@ mod tests {
             extract_string(&PropertyExpr::Enum(Name::new("Periodic"))),
             Some("Periodic".to_string())
         );
+    }
+
+    #[test]
+    fn a_size_without_a_unit_is_in_bits() {
+        let size = |value| extract_size_bits(&PropertyExpr::Integer(value, None));
+        assert_eq!([42, 0, -1].map(size), [Some(42), Some(0), None]);
+    }
+
+    #[test]
+    fn only_a_period_cannot_be_zero() {
+        for (name, value, expected) in [
+            ("Period", "0 ms", None),
+            ("period", "0 ms", None),
+            ("Period", "1 ps", Some(1)),
+            ("Deadline", "0 ms", Some(0)),
+            ("Deadline", "1 ps", Some(1)),
+        ] {
+            let props = make_props(&[("Timing_Properties", name, value)]);
+            assert_eq!(get_timing_property(&props, name), expected, "{name}");
+        }
     }
 
     // ── Typed-first accessor tests ─────────────────────────────

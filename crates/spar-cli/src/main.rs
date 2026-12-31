@@ -103,8 +103,10 @@ fn die_too_many_instances(e: spar_hir_def::instance::TooManyInstances) -> ! {
     process::exit(1);
 }
 
-/// Every command instantiates through here, so none can skip the limit.
-fn instantiate_or_exit(
+/// Instantiate the root for a command that shows what is wrong with the model
+/// itself: `analyze` and `instance`. Every other one goes through
+/// [`instantiate_or_exit`].
+fn instantiate_to_report(
     scope: &spar_hir_def::GlobalScope,
     package: &spar_hir_def::Name,
     type_name: &spar_hir_def::Name,
@@ -120,14 +122,35 @@ fn instantiate_or_exit(
     .unwrap_or_else(|e| die_too_many_instances(e))
 }
 
-/// Exit 1 if the model holds a value spar cannot read. For the commands whose
-/// result says nothing about it: `analyze` reports the same values as errors.
-fn refuse_unreadable_values(verb: &str, inst: &spar_hir_def::instance::SystemInstance) {
-    if let Some(report) = spar_analysis::property_values::refusal(inst) {
+/// Exit 1 with the reasons if the model is not complete. `instance` shows what
+/// it could build first.
+fn exit_if_incomplete(inst: &spar_hir_def::instance::SystemInstance) {
+    if let Some(report) = spar_analysis::refusal::refusal(inst) {
         eprint!("{report}");
-        eprintln!("Cannot {verb}: spar cannot read every property value of the model");
+        eprintln!("The instance is not complete: spar cannot build or read all of the model");
         process::exit(1);
     }
+}
+
+/// Instantiate the root, or exit 1 if the model is over the limit, if a part
+/// of it is missing, or if it holds a value spar cannot read: a result for
+/// `verb` would be one about another model
+/// (REQ-CLI-NO-RESULT-FOR-INCOMPLETE-MODEL-001).
+fn instantiate_or_exit(
+    verb: &str,
+    scope: &spar_hir_def::GlobalScope,
+    package: &spar_hir_def::Name,
+    type_name: &spar_hir_def::Name,
+    impl_name: &spar_hir_def::Name,
+) -> spar_hir_def::instance::SystemInstance {
+    let inst = instantiate_to_report(scope, package, type_name, impl_name);
+    if let Some(report) = spar_analysis::refusal::refusal(&inst) {
+        eprint!("{report}");
+        eprintln!("Cannot {verb}: spar cannot build or read all of the model");
+        process::exit(1);
+    }
+    eprint!("{}", spar_analysis::refusal::not_checked(&inst));
+    inst
 }
 
 /// Take `--max-instances <n>` out of the arguments. It is read here because it
@@ -421,6 +444,9 @@ fn print_usage() {
     eprintln!("  render   --root Package::Type.Impl [-o output.svg] <file...>");
     eprintln!(
         "  verify   --root Package::Type.Impl [--format text|json] requirements.toml <file...>"
+    );
+    eprintln!(
+        "\t\t  exit 0 only if every requirement and assertion passes; NOT CHECKED is no pass: exit 1"
     );
     eprintln!(
         "  codegen  --root Package::Type.Impl [--output dir] [--format rust|wit|both] [--verify all|build|test|proof] [--rivet] [--dry-run] <file...>"
@@ -889,7 +915,7 @@ fn cmd_instance(args: &[String]) {
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
 
-    let inst = instantiate_or_exit(
+    let inst = instantiate_to_report(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -914,12 +940,9 @@ fn cmd_instance(args: &[String]) {
             eprintln!("       give a path from the root, e.g. sub.app.t or Top.impl/sub/app/t");
             process::exit(1);
         };
-        process::exit(explain::run(
-            &inst,
-            comp,
-            explain_property.as_deref(),
-            json_out,
-        ));
+        let code = explain::run(&inst, comp, explain_property.as_deref(), json_out);
+        exit_if_incomplete(&inst);
+        process::exit(code);
     }
 
     // #472: run the analysis ONCE when `--analyze` is set, regardless of format,
@@ -967,14 +990,7 @@ fn cmd_instance(args: &[String]) {
             println!();
             print_instance_tree(&inst, inst.root, 0);
 
-            // Print instantiation diagnostics
-            if !inst.diagnostics.is_empty() {
-                eprintln!();
-                for diag in &inst.diagnostics {
-                    let path: Vec<_> = diag.path.iter().map(|n| n.as_str()).collect();
-                    eprintln!("warning: {} (at {})", diag.message, path.join("/"));
-                }
-            }
+            eprint!("{}", spar_analysis::refusal::not_checked(&inst));
 
             // Render analysis diagnostics (the verdict is taken from
             // `has_errors` above; the shared gate below is the single source).
@@ -996,6 +1012,7 @@ fn cmd_instance(args: &[String]) {
     // The single, shared verdict gate (#472): one model, one exit code, in
     // every format. A model carrying Error diagnostics exits non-zero whether
     // it was rendered as text or json.
+    exit_if_incomplete(&inst);
     if has_errors {
         process::exit(1);
     }
@@ -1114,7 +1131,7 @@ fn cmd_analyze(args: &[String]) {
     }
 
     // Instantiate root system
-    let inst = instantiate_or_exit(
+    let inst = instantiate_to_report(
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -1280,12 +1297,12 @@ fn cmd_allocate(args: &[String]) {
     // Build global scope and instantiate
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
     let inst = instantiate_or_exit(
+        "allocate",
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
-    refuse_unreadable_values("allocate", &inst);
 
     eprintln!(
         "Instantiated {}::{}.{} ({} components)",
@@ -1610,8 +1627,7 @@ fn cmd_diff(args: &[String]) {
     refuse_parse_errors("diff", &head_sources.files);
 
     eprintln!("Building base model...");
-    let (base_inst, base_diags) = diff::build_model(&base_sources, &root);
-    refuse_unreadable_values("compare with the base", &base_inst);
+    let (base_inst, base_diags) = diff::build_model("compare with the base", &base_sources, &root);
     eprintln!(
         "  Base: {} components, {} diagnostics",
         base_inst.component_count(),
@@ -1619,8 +1635,7 @@ fn cmd_diff(args: &[String]) {
     );
 
     eprintln!("Building head model...");
-    let (head_inst, head_diags) = diff::build_model(&head_sources, &root);
-    refuse_unreadable_values("compare with the head", &head_inst);
+    let (head_inst, head_diags) = diff::build_model("compare with the head", &head_sources, &root);
     eprintln!(
         "  Head: {} components, {} diagnostics",
         head_inst.component_count(),
@@ -1723,6 +1738,7 @@ fn cmd_modes(args: &[String]) {
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
     let inst = instantiate_or_exit(
+        "show the modes",
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -1993,15 +2009,12 @@ fn cmd_emit(args: &[String]) {
             .collect();
         let scope = spar_hir_def::GlobalScope::from_trees(trees);
         let inst = instantiate_or_exit(
+            "emit",
             &scope,
             &spar_hir_def::Name::new(&pkg_name),
             &spar_hir_def::Name::new(&type_name),
             &spar_hir_def::Name::new(&impl_name),
         );
-        refuse_unreadable_values("emit", &inst);
-        for diag in &inst.diagnostics {
-            eprintln!("warning: {diag:?}");
-        }
         match zwinger_profile::emit(&inst, session) {
             Ok(content) => return emit_output(content, output),
             Err(e) => {
@@ -2041,15 +2054,12 @@ fn cmd_emit(args: &[String]) {
         let model = declaring.into_iter().next();
         let scope = spar_hir_def::GlobalScope::from_trees(trees);
         let inst = instantiate_or_exit(
+            "emit",
             &scope,
             &spar_hir_def::Name::new(&pkg_name),
             &spar_hir_def::Name::new(&type_name),
             &spar_hir_def::Name::new(&impl_name),
         );
-        refuse_unreadable_values("emit", &inst);
-        for diag in &inst.diagnostics {
-            eprintln!("warning: {diag:?}");
-        }
         if inst.component_count() == 0 {
             eprintln!(
                 "error: root '{}::{}' could not be resolved — check --root spelling and file paths",
@@ -2098,12 +2108,12 @@ fn cmd_emit(args: &[String]) {
         }
         let scope = spar_hir_def::GlobalScope::from_trees(trees);
         let inst = instantiate_or_exit(
+            "emit",
             &scope,
             &spar_hir_def::Name::new(&pkg_name),
             &spar_hir_def::Name::new(&type_name),
             &spar_hir_def::Name::new(&impl_name),
         );
-        refuse_unreadable_values("emit", &inst);
 
         let result = if format == "constants" {
             spar_codegen::target_gen::emit_constants(&inst, &root)
@@ -2142,18 +2152,12 @@ fn cmd_emit(args: &[String]) {
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
     let inst = instantiate_or_exit(
+        "emit",
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
-    refuse_unreadable_values("emit", &inst);
-
-    if !inst.diagnostics.is_empty() {
-        for diag in &inst.diagnostics {
-            eprintln!("warning: {diag:?}");
-        }
-    }
 
     if inst.component_count() == 0 {
         eprintln!(
@@ -2261,6 +2265,7 @@ fn cmd_render(args: &[String]) {
 
     let scope = spar_hir_def::GlobalScope::from_trees(trees);
     let inst = instantiate_or_exit(
+        "render",
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
@@ -2410,12 +2415,12 @@ fn cmd_verify(args: &[String]) {
 
     // Instantiate root system
     let inst = instantiate_or_exit(
+        "verify",
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
-    refuse_unreadable_values("verify", &inst);
 
     eprintln!(
         "Instantiated {}::{}.{} ({} components)",
@@ -2789,12 +2794,12 @@ fn cmd_codegen(args: &[String]) {
     }
 
     let inst = instantiate_or_exit(
+        "generate code",
         &scope,
         &spar_hir_def::Name::new(&pkg_name),
         &spar_hir_def::Name::new(&type_name),
         &spar_hir_def::Name::new(&impl_name),
     );
-    refuse_unreadable_values("generate code", &inst);
 
     eprintln!(
         "Generating code for {}::{}. ({} components)",

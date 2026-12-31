@@ -118,6 +118,7 @@ fn cmd_verify_trace(args: &[String]) {
     }
     let scope = GlobalScope::from_trees(trees);
     let instance = crate::instantiate_or_exit(
+        "verify the trace",
         &scope,
         &Name::new(&pkg_name),
         &Name::new(&type_name),

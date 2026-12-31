@@ -122,9 +122,11 @@ end Test_Unresolvable;
         .output()
         .expect("failed to run spar");
 
-    assert!(
-        output.status.success(),
-        "spar instance must not crash on unresolvable applies_to; stderr:\n{}",
+    // The value is missing at the part it was meant for: exit 1.
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "spar instance must refuse an unresolvable applies_to; stderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
 

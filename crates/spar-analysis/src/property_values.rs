@@ -38,17 +38,6 @@ impl Analysis for PropertyValueAnalysis {
     }
 }
 
-/// Why a command must not give a result for this model: one line for each
-/// value spar cannot read. `None` if it can read them all.
-pub fn refusal(instance: &SystemInstance) -> Option<String> {
-    let found = check(instance);
-    let lines = found.iter().map(|d| {
-        let path = d.path.join("/");
-        format!("error: {} (at {path})\n", d.message)
-    });
-    (!found.is_empty()).then(|| lines.collect())
-}
-
 /// An error for each value of a component, feature, connection or end-to-end
 /// flow that spar cannot read, in the order of the instance model.
 pub fn check(instance: &SystemInstance) -> Vec<AnalysisDiagnostic> {
@@ -157,7 +146,14 @@ fn check_map(
                     None => continue,
                 },
             };
+            let is_list = |k: &Kind| matches!(k, Kind::ListOf(_));
+            let is_period = name.property_name.as_str().eq_ignore_ascii_case("Period");
+            let is_zero = || number(expr).is_some_and(|n| n.value == Some(0.0));
             let problem = match map.named_property(value) {
+                _ if value.is_append && !kinds.iter().any(is_list) => {
+                    Some("it adds with +=> to a property that is no list".to_string())
+                }
+                None if is_period && is_zero() => Some("it is 0".to_string()),
                 // `Deadline => Period` without a Period: a value the model does
                 // not give, not one spar cannot read.
                 Some(named) if map.values_for_key(&named).is_none() => None,
@@ -513,6 +509,7 @@ fn problem(
             let delta = delta.as_deref();
             again(min, k)
                 .or_else(|| again(max, k))
+                .or_else(|| ends_reversed(min, max, k))
                 .or_else(|| delta.and_then(|d| again(d, k)))
         }
         (Kind::RangeOf(k), one) => again(one, k),
@@ -602,6 +599,19 @@ fn number(expr: &PropertyExpr) -> Option<Number<'_>> {
     };
     let unit = unit.map(|u| u.as_str());
     Some(Number { value, whole, unit })
+}
+
+/// The lower end of a range has to be the lower one.
+fn ends_reversed(min: &PropertyExpr, max: &PropertyExpr, kind: &Kind) -> Option<String> {
+    let value = |e| {
+        let n = number(e)?;
+        let factor = match (kind, n.unit) {
+            (Kind::Quantity(q), Some(unit)) => q.factor(unit)?,
+            _ => 1.0,
+        };
+        Some(n.value? * factor)
+    };
+    (value(min)? > value(max)?).then(|| "its lower end is above its upper end".to_string())
 }
 
 fn bad_number(value: Option<f64>) -> Option<String> {

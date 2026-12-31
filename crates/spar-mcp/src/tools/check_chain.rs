@@ -306,10 +306,10 @@ fn parse_and_instantiate(model: &str, root: &str) -> Result<SystemInstance, Tool
             message: format!("root `{root}` did not instantiate (0 components)"),
         });
     }
-    if let Some(report) = spar_analysis::property_values::refusal(&instance) {
+    if let Some(report) = spar_analysis::refusal::refusal(&instance) {
         return Err(ToolResult::Error {
             code: "BAD_INPUT",
-            message: format!("spar cannot read every property value of the model\n{report}"),
+            message: format!("spar cannot build or read all of the model\n{report}"),
         });
     }
     Ok(instance)

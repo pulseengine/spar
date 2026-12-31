@@ -162,7 +162,11 @@ pub fn resolve_fs_sources(aadl_files: &[String]) -> AadlSources {
 ///
 /// The caller refuses sources that do not parse first (`refuse_parse_errors`
 /// in `cmd_diff`, #552); this function lowers whatever it is given.
-pub fn build_model(sources: &AadlSources, root: &str) -> (SystemInstance, Vec<AnalysisDiagnostic>) {
+pub fn build_model(
+    verb: &str,
+    sources: &AadlSources,
+    root: &str,
+) -> (SystemInstance, Vec<AnalysisDiagnostic>) {
     let (pkg_name, type_name, impl_name) = parse_root_ref(root);
 
     let db = spar_hir_def::HirDefDatabase::default();
@@ -190,6 +194,7 @@ pub fn build_model(sources: &AadlSources, root: &str) -> (SystemInstance, Vec<An
     }
 
     let inst = crate::instantiate_or_exit(
+        verb,
         &scope,
         &Name::new(&pkg_name),
         &Name::new(&type_name),

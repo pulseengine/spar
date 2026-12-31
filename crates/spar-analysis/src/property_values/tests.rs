@@ -76,6 +76,20 @@ fn a_value_nobody_can_read_is_an_error_with_its_reason() {
         ("Period => -10 ms", "it is negative"),
         ("Priority => -5", "it is out of range"),
         ("Period => 1000000000 hr", "it is too large"),
+        ("Period => 0 ms", "it is 0"),
+        (
+            "Period +=> 10 ms",
+            "it adds with +=> to a property that is no",
+        ),
+        // The ends of a range, in one unit and in two.
+        (
+            "Compute_Execution_Time => 2 ms .. 1 ms",
+            "its lower end is above its upper end",
+        ),
+        (
+            "Compute_Execution_Time => 5000 us .. 3 ms",
+            "its lower end is above its upper end",
+        ),
         // The two parts of a transfer time.
         ("Transmission_Time => 5", "it has no unit"),
         (
@@ -486,22 +500,4 @@ fn each_form_of_a_value_has_its_answer() {
         let found = problem(&expr, kind, &inst, root);
         assert_eq!(found.as_deref(), reason, "{kind:?} {expr:?}");
     }
-}
-
-/// `None` is what lets a command go on, so both answers matter.
-#[test]
-fn a_command_gets_a_reason_only_for_a_value_nobody_can_read() {
-    let model = |period: &str| {
-        instance(&format!(
-            "package T\npublic\nthread W\nend W;\n\
-             process S\nend S;\nprocess implementation S.i\nsubcomponents\n\
-             t : thread W {{ Period => {period}; }};\nend S.i;\nend T;\n"
-        ))
-    };
-    assert_eq!(refusal(&model("10 ms")), None);
-    let reason = refusal(&model("10")).expect("a value without a unit");
-    assert!(reason.starts_with("error: "), "{reason}");
-    assert!(reason.contains("it has no unit"), "{reason}");
-    assert!(reason.ends_with(" (at S.i/t)\n"), "{reason}");
-    assert_eq!(reason.lines().count(), 1, "{reason}");
 }
