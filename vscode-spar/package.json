@@ -92,7 +92,7 @@
     "@vscode/test-electron": "^3.1.0",
     "mocha": "^12",
     "glob": "^14.0.6",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "esbuild": "^0.28.2"
   },
   "scripts": {
