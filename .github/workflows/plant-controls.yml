@@ -63,10 +63,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-20
         with:
           toolchain: 1.100.0
-      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+      - uses: pulseengine/plant@a679f5fbd4236ee030e45aa5f87e906e3e0648b3 # pre-1.0, adds action.yml (plant#3)
         with:
           manifest: ci-controls.toml
           only: claims-unledgered-overclaim claims-count-drift runner-guard-unguarded kani-ledger-unlisted
@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-20
         with:
           toolchain: 1.100.0
       - name: Install rivet
@@ -89,7 +89,7 @@ jobs:
             --rev b7a17bef \
             --bin rivet \
             rivet-cli
-      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+      - uses: pulseengine/plant@a679f5fbd4236ee030e45aa5f87e906e3e0648b3 # pre-1.0, adds action.yml (plant#3)
         with:
           manifest: ci-controls.toml
           only: weekly-red-step weekly-step-timeout verify-gate-release-scoped
@@ -104,13 +104,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-20
         with:
           toolchain: 1.100.0
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-audit
-      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+      - uses: pulseengine/plant@a679f5fbd4236ee030e45aa5f87e906e3e0648b3 # pre-1.0, adds action.yml (plant#3)
         with:
           manifest: ci-controls.toml
           only: lock-out-of-date audit-nested-advisory
@@ -123,15 +123,15 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-20
         with:
           toolchain: nightly-2026-08-26
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           # The Mutation Testing job's pin.
           tool: cargo-mutants@27.1.0
-      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+      - uses: pulseengine/plant@a679f5fbd4236ee030e45aa5f87e906e3e0648b3 # pre-1.0, adds action.yml (plant#3)
         with:
           manifest: ci-controls.toml
           only: mutants-survivor-in-diff
@@ -145,14 +145,14 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-20
         with:
           toolchain: 1.100.0
       - name: Install Kani
         run: |
           cargo install --locked kani-verifier --version 0.67.0
           cargo kani setup
-      - uses: pulseengine/plant@1cda8c9afe5c00a7d21d82ecb3729a813234c892 # pre-1.0, adds action.yml (plant#3)
+      - uses: pulseengine/plant@a679f5fbd4236ee030e45aa5f87e906e3e0648b3 # pre-1.0, adds action.yml (plant#3)
         with:
           manifest: ci-controls.toml
           only: kani-failing-harness

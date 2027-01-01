@@ -110,7 +110,7 @@ jobs:
             lake-${{ runner.os }}-
 
       - name: Install the Lean toolchain
-        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
         with:
           lake-package-directory: proofs
           auto-config: false
@@ -134,7 +134,7 @@ jobs:
       # the actual fail-on-sorry enforcement (see #wave3-tier-a-1 audit).
       - name: Build proofs (lake build)
         id: lake_build
-        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
         with:
           lake-package-directory: proofs
           use-mathlib-cache: false
@@ -403,7 +403,7 @@ jobs:
       # Inside this job on purpose: it is already the required context and has
       # Mathlib restored. It triggers on any code path the `changes` classifier
       # admits, which covers both crates/spar-codegen/** and proofs/**.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-20
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-20
         with:
           toolchain: nightly-2026-08-26
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
