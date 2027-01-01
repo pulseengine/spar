@@ -89,7 +89,7 @@
     "@types/vscode": "^1.85.0",
     "@types/node": "^26",
     "@types/mocha": "^10",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-electron": "^4.0.0",
     "mocha": "^12",
     "glob": "^14.0.6",
     "typescript": "^7.0.2",
