@@ -1,7 +1,7 @@
 {
   "private": true,
   "devDependencies": {
-    "@playwright/test": "^1.65.1"
+    "@playwright/test": "^1.66.1"
   },
   "scripts": {
     "test": "npx playwright test",
